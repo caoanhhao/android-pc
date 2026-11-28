@@ -1977,6 +1977,10 @@ LL/SC atomics. Only the game triggered it.
 those three steps had reset every run before. It turns off GMEM binning, LRZ and UBWC in Turnip
 and costs GPU speed.
 
+With the workaround the game played for 15 min, then the GPU hung: an a6xx `gpu fault`, a
+hangcheck recover, `VK_ERROR_DEVICE_LOST`, and the game aborted. The tablet did not reset. The
+devcoredump is kept in `out/gts7l/wwm-crash-2154/`.
+
 Still open:
 - which of the three flags matters, and why a GPU-side setting stops a CPU core;
 - the kernel UBWC setup (UBWC 4.0, highest bank bit 16, LPDDR5) matches stock's SDE values.
