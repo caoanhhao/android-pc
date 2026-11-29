@@ -1,0 +1,41 @@
+// HyprSettings: Settings > Desktop, the desktop shell's settings in the Settings app
+// (docs/hypr-lua.md, "Settings > Desktop"). An activity injected on Settings' home page
+// (com.android.settings.action.EXTRA_SETTINGS, category ia.homepage) that writes the
+// Settings.Secure values HyprLauncher applies over init.lua (hyprlua's ShellSettings).
+
+package {
+    default_visibility: ["//visibility:private"],
+}
+
+android_app {
+    name: "HyprSettings",
+    srcs: ["src/**/*.kt"],
+    resource_dirs: ["res"],
+    static_libs: [
+        // ShellSettings: the keys, kinds and bounds of the settings.
+        "hyprlua",
+        "androidx.preference_preference",
+        "SettingsLibSettingsTheme",
+        "SettingsLibCollapsingToolbarBaseActivity",
+    ],
+    platform_apis: true,
+    system_ext_specific: true,
+    certificate: "platform",
+    privileged: true,
+    optimize: {
+        enabled: false,
+    },
+    dex_preopt: {
+        enabled: false,
+    },
+    required: ["privapp_whitelist_com.android.hyprsettings"],
+    visibility: ["//visibility:public"],
+}
+
+prebuilt_etc {
+    name: "privapp_whitelist_com.android.hyprsettings",
+    src: "privapp-permissions-hyprsettings.xml",
+    sub_dir: "permissions",
+    filename: "com.android.hyprsettings.xml",
+    system_ext_specific: true,
+}

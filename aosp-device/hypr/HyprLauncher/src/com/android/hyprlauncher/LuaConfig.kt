@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.database.ContentObserver
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -13,6 +15,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.os.UserManager
+import android.provider.Settings
 import android.graphics.Rect
 import android.util.Log
 import android.view.Display
@@ -22,6 +25,7 @@ import com.android.hyprlua.HyprConfig
 import com.android.hyprlua.HyprLua
 import com.android.hyprlua.LuaHost
 import com.android.hyprlua.LuaState
+import com.android.hyprlua.ShellSettings
 import com.android.hyprlua.SnapMonitor
 import com.android.hyprlua.SnapWindow
 import com.android.hyprlua.Snapshot
@@ -40,6 +44,9 @@ import java.io.File
  * shell as a Bundle through IHyprShell.setConfig. The last good one is kept in
  * device-protected storage and sent before the user is unlocked (the shared storage is not
  * mounted yet). Event hooks, Lua binds, timers and bar modules run on the same thread.
+ *
+ * The desktop settings of the Settings app (Settings > Desktop, HyprSettings) are Settings.Secure
+ * values applied over init.lua (ShellSettings); a change to one reloads the configuration.
  */
 class LuaConfig(private val desktop: Desktop) : LuaHost {
     private val thread = HandlerThread("hypr-lua").apply { start() }
@@ -71,6 +78,16 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
     fun start() {
         if (started) return
         started = true
+        val settingsObserver = object : ContentObserver(lua) {
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                Log.i(TAG, "desktop setting changed: ${uri?.lastPathSegment}")
+                if (everLoaded) scheduleReload()
+            }
+        }
+        for (key in ShellSettings.KEYS) {
+            desktop.context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(key), false, settingsObserver)
+        }
         LuaState.fallbackPath = "${desktop.context.applicationInfo.sourceDir}!/lib/" +
             "${Build.SUPPORTED_64_BIT_ABIS.firstOrNull() ?: "x86_64"}/libhyprlua_jni.so"
         val cached = cachedWire()
@@ -157,7 +174,7 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
         if (everLoaded) return
         builtIn = true
         val r = try {
-            runtime.load(HyprLua.DEFAULT_INIT)
+            runtime.load(HyprLua.DEFAULT_INIT, settings = settings())
         } finally {
             builtIn = false
         }
@@ -181,7 +198,7 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
             showError("cannot read $init: ${e.message}")
             return
         }
-        when (val r = runtime.load(source)) {
+        when (val r = runtime.load(source, settings = settings())) {
             is HyprLua.Result.Failed -> {
                 Log.w(TAG, "init.lua: ${r.message}")
                 showError(r.message)
@@ -210,8 +227,15 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
         desktop.handler.post { desktop.notifier.setError(message) }
     }
 
+    /** The desktop settings, by Settings.Secure name (null: unset, init.lua decides). */
+    private fun settings(): Map<String, String?> {
+        val cr = desktop.context.contentResolver
+        return ShellSettings.KEYS.associateWith { Settings.Secure.getString(cr, it) }
+    }
+
     private fun apply(config: HyprConfig) {
         current = config
+        baseSettings = runtime.baseSettings
         push(config.wire)
         cache.edit().putString(KEY_WIRE, encode(config.wire)).apply()
         val names = config.workspaceRules.mapNotNull { r -> r.name?.let { r.workspace to it } }.toMap()
@@ -397,6 +421,11 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
 
     companion object {
         const val TAG = "HyprLua"
+
+        /** What init.lua gives the desktop settings (SettingsInfoProvider answers with it). */
+        @Volatile
+        var baseSettings: Map<String, String> = emptyMap()
+            private set
         const val POLL_MS = 3000L
         const val STORAGE_RETRIES = 30
         const val RELOAD_DELAY_MS = 300L

@@ -100,11 +100,19 @@ class HyprLua(private val host: LuaHost, private val isKey: (String) -> Boolean)
     val loaded: Boolean get() = state != null
 
     /**
-     * Loads [source] as init.lua. On success the new state replaces the old one (its timers
-     * stop) and the result has the configuration; on failure the old state stays and the
-     * result has the error, `init.lua:LINE: message`.
+     * The values init.lua gives the desktop settings, before [load]'s settings applied
+     * (ShellSettings.values), for the Settings app to show what an unset setting leaves.
      */
-    fun load(source: String, name: String = "init.lua"): Result {
+    var baseSettings: Map<String, String> = emptyMap()
+        private set
+
+    /**
+     * Loads [source] as init.lua, then the desktop [settings] over it (Settings.Secure name to
+     * value, ShellSettings). On success the new state replaces the old one (its timers stop) and
+     * the result has the configuration; on failure the old state stays and the result has the
+     * error, `init.lua:LINE: message`. A bad setting is skipped with a warning.
+     */
+    fun load(source: String, name: String = "init.lua", settings: Map<String, String?> = emptyMap()): Result {
         val b = ConfigBuilder(isKey)
         val newTimers = HashMap<String, Timer>()
         val s = try {
@@ -115,9 +123,12 @@ class HyprLua(private val host: LuaHost, private val isKey: (String) -> Boolean)
             return Result.Failed("lua engine missing: ${e.message}")
         }
         loading = Triple(s, b, newTimers)
+        var base = emptyMap<String, String>()
         val config = try {
             s.run(PRELUDE, "=prelude")
             s.run(source, "@$name")
+            base = ShellSettings.values(b)
+            ShellSettings.apply(b, settings).forEach(b::warn)
             b.build()
         } catch (e: LuaException) {
             s.close()
@@ -132,6 +143,7 @@ class HyprLua(private val host: LuaHost, private val isKey: (String) -> Boolean)
         state = s
         builder = b
         timers = newTimers
+        baseSettings = base
         for ((id, t) in timers) start(id, t)
         return Result.Loaded(config)
     }
