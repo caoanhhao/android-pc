@@ -392,6 +392,7 @@ function. `hl.unbind` frees it (an unbound gesture leaves the touch to the app).
 | `edge_top_right` | from the right third of the top edge (when unbound, `edge_top`) | `hl.dsp.quick_settings()` |
 | `swipe_<N>_<dir>` | N = 3, 4 or 5 fingers swiping `up`, `down`, `left` or `right`, anywhere | `swipe_3_up`: `hl.dsp.launcher()`; `swipe_3_left`/`swipe_3_right`: workspace `e+1`/`e-1` |
 | `pinch_in`, `pinch_out` | two fingers on the wallpaper or the bar (on a window a pinch is the app's zoom) | `pinch_in`: `hl.dsp.overview()` |
+| `double_tap` | two taps on the empty desktop (the wallpaper where no window or bar is) | `hl.dsp.lock({ screen_off = true })` |
 
 - An edge swipe starts within 20 dp of the edge and goes 72 dp inward within 0.7 s. Where an
   app asked for priority (`View.setSystemGestureExclusionRects`, as WindowManager limits it on
@@ -470,6 +471,7 @@ dispatchers this shell does not have (`hl.dsp.workspace.*` other than `toggle_sp
 | `hl.dsp.translate()` | `translate` | the focused app's selection (copied with CTRL + C), or else the clipboard's text, to Google Translate's floating popup; a notification when the app is not installed (E9) |
 | `hl.dsp.screenshot({ mode = "area" })` | `screenshot area` | SystemUI's region screenshot (its large-screen pre-capture UI); `mode = "full"` (`screenshot full`) the whole screen with the usual preview and editor (E9) |
 | `hl.dsp.lock()` | `lock` | the lock screen now, as the power menu's Lock (E9) |
+| `hl.dsp.lock({ screen_off = true })` | `lock screen_off` | the lock screen and the screen off, as the power key does (also SystemUI's Lock screen quick settings tile) |
 | `hl.dsp.user_switcher()` | `userswitcher` | SystemUI's user switcher dialog, also with one user (E9) |
 | `hl.dsp.volume("up")`, `"down"`, `"mute"` | `volume up\|down\|mute` | the VOLUME key, as a keyboard sends it: AudioService and SystemUI's volume dialog (E11; the host runs wpctl) |
 | `hl.dsp.brightness("up")`, `"down"` | `brightness up\|down` | the BRIGHTNESS key: Android's brightness step and its brightness dialog (E11) |

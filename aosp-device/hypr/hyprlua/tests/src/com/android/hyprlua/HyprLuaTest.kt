@@ -625,6 +625,7 @@ class HyprLuaTest {
             hl.bind("ALT + CTRL + SHIFT + S", hl.dsp.screenshot({ mode = "full" }))
             hl.bind("ALT + SHIFT + Escape", hl.dsp.lock())
             hl.bind("ALT + Escape", hl.dsp.user_switcher())
+            hl.bind("gesture:double_tap", hl.dsp.lock({ screen_off = true }))
         """, all))
         val shift = setOf(Mod.ALT, Mod.SHIFT)
         assertTrue(b.toString(), Bind(shift, "V", "clipboardhistory") in b)
@@ -633,6 +634,7 @@ class HyprLuaTest {
         assertTrue(Bind(shift + Mod.CTRL, "S", "screenshot", "full") in b)
         assertTrue(Bind(shift, "ESCAPE", "lock") in b)
         assertTrue(Bind(setOf(Mod.ALT), "ESCAPE", "userswitcher") in b)
+        assertTrue(Bind(emptySet(), "GESTURE:DOUBLE_TAP", "lock", "screen_off") in b)
         assertTrue(error("hl.bind('ALT + Q', hl.dsp.screenshot({ mode = 'window' }))").contains("'area' or 'full'"))
     }
 }

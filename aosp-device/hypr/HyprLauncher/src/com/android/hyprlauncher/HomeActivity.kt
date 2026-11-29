@@ -4,7 +4,9 @@ import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.MotionEvent
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.OnBackInvokedDispatcher
@@ -12,7 +14,8 @@ import android.window.OnBackInvokedDispatcher
 /**
  * The HOME activity (Phase D4): the wallpaper, as an empty Hyprland workspace, with a hint of
  * the main keys. The bar, launcher and overview are windows of their own ([Desktop]), so they
- * stay over every workspace.
+ * stay over every workspace. A touch here is on the empty desktop: a tap closes the panels, a
+ * double tap runs the `gesture:double_tap` bind (by default the screen off and locked).
  */
 class HomeActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,7 +31,23 @@ class HomeActivity : Activity() {
         root.addView(hint, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = 24 })
-        root.setOnClickListener { Desktop.get(this).closePanels() }
+        val taps = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+
+            override fun onSingleTapUp(e: MotionEvent): Boolean {
+                Desktop.get(this@HomeActivity).closePanels()
+                return true
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                Desktop.get(this@HomeActivity).doubleTap()
+                return true
+            }
+        })
+        root.setOnTouchListener { v, e ->
+            if (e.actionMasked == MotionEvent.ACTION_UP) v.performClick()
+            taps.onTouchEvent(e)
+        }
         setContentView(root)
         // Back on the desktop does nothing (a launcher's home never finishes).
         onBackInvokedDispatcher.registerOnBackInvokedCallback(

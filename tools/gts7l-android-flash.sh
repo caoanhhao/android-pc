@@ -208,7 +208,10 @@ flash_img() {
     local p=$1 img=$DIR/$1.img n h d out
     guard "$p"; d=$(dev "$p")
     n=$(stat -c %s "$img"); h=$(sha256sum "$img" | cut -d' ' -f1)
-    tsh "rm -f /tmp/$p.img; (nc -l -p 9000 > /tmp/$p.img </dev/null &); sleep 1" >/dev/null
+    # Busy after super's readback, the shell can take more than a second to start nc: wait
+    # until it listens.
+    tsh "rm -f /tmp/$p.img; (nc -l -p 9000 > /tmp/$p.img </dev/null &)
+for i in 1 2 3 4 5 6 7 8 9 10; do netstat -ltn | grep -q ':9000 ' && break; sleep 1; done" >/dev/null
     send 9000 < "$img"
     out=$(tsh "sleep 2; [ \"\$(sha256sum /tmp/$p.img | cut -d' ' -f1)\" = $h ] || { echo PUSH-MISMATCH; exit; }
 dd if=/dev/zero of=$d bs=4096 count=$((SIZE[$p] / 4096)) 2>/dev/null; dd if=/tmp/$p.img of=$d bs=1M conv=fsync 2>/dev/null; sync

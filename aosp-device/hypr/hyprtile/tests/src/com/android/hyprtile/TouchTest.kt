@@ -121,6 +121,8 @@ class TouchTest {
         assertEquals("back", defaults["EDGE_LEFT"])
         assertEquals("back", defaults["EDGE_RIGHT"])
         assertEquals("overview", defaults["PINCH_IN"])
+        assertEquals("lock", defaults["DOUBLE_TAP"])
+        assertEquals("screen_off", defaultTouchBinds().single { it.key == "GESTURE:DOUBLE_TAP" }.arg)
         assertEquals("launcher", defaults["SWIPE_3_UP"])
         assertEquals("workspace", defaults["SWIPE_3_LEFT"])
         // A gesture bind survives the wire format.

@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
+import android.os.SystemProperties
 import android.util.Log
 import android.util.TypedValue
 import android.view.Display
@@ -16,7 +17,9 @@ import com.android.hyprlua.BarConfig
 import com.android.hyprtile.AnimationConfig
 import com.android.hyprtile.Bind
 import com.android.hyprtile.Mod
+import com.android.hyprtile.TouchGesture
 import com.android.hyprtile.defaultBinds
+import com.android.hyprtile.defaultTouchBinds
 import com.android.hyprtile.parseBind
 import com.android.hyprshell.IHyprReply
 import com.android.hyprshell.IHyprShell
@@ -188,6 +191,24 @@ class Desktop private constructor(context: Context) {
     fun runTabBind(shift: Boolean) {
         val bind = (if (shift) tabBind(setOf(Mod.ALT, Mod.SHIFT)) else null)
             ?: tabBind(setOf(Mod.ALT)) ?: tabBind(setOf(Mod.ALT, Mod.SHIFT)) ?: return
+        runBind(bind)
+    }
+
+    /**
+     * A double tap on the empty desktop ([HomeActivity]): the `gesture:double_tap` bind, from
+     * init.lua or the default touch binds before it loaded, while touch gestures are on.
+     */
+    fun doubleTap() {
+        val wire = lua.current?.wire
+        val touch = wire?.values?.get("touch")?.toBooleanStrictOrNull()
+            ?: SystemProperties.getBoolean("persist.hypr.touch", true)
+        if (!touch) return
+        val binds = wire?.lists?.get("binds")
+            ?.mapNotNull { runCatching { parseBind(it) }.getOrNull() }
+            ?: defaultTouchBinds()
+        val bind = binds.lastOrNull {
+            it.mods.isEmpty() && it.key.equals(TouchGesture.key("DOUBLE_TAP"), ignoreCase = true)
+        } ?: return
         runBind(bind)
     }
 
