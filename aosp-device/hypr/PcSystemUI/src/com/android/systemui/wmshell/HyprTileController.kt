@@ -59,6 +59,7 @@ import com.android.hyprtile.neighbor
 import com.android.hyprtile.parsePin
 import com.android.hyprtile.parseWindow
 import com.android.hyprtile.parseXY
+import com.android.hyprtile.DEFAULT_WINDOW_RULES
 import com.android.hyprtile.DEFAULT_WORKSPACES
 import com.android.hyprtile.MAX_WORKSPACES
 import com.android.hyprtile.WorkspaceMap
@@ -2788,10 +2789,10 @@ class HyprTileController(
                 specialScaleFactor = float("special_scale_factor", d.specialScaleFactor, 0.1f..1f),
                 newIsMaster = str("new_status").trim() == "master",
                 newOnTop = bool("new_on_top", d.newOnTop),
-                windowRules = overrides.getStringArray("windowrule")?.mapNotNull {
+                windowRules = DEFAULT_WINDOW_RULES + (overrides.getStringArray("windowrule")?.mapNotNull {
                     runCatching { WindowRule.decode(it) }.onFailure { e -> Log.w(TAG, "bad window rule: $e") }
                         .getOrNull()
-                } ?: emptyList(),
+                } ?: emptyList()),
                 layout = if (str("layout") == "master") {
                     LayoutKind.MASTER
                 } else {

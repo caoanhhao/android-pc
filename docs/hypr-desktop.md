@@ -263,7 +263,7 @@ host and device), package `com.android.hyprtile`:
 | `DwindleLayout.kt` | Hyprland's dwindle: a binary tree; a new window splits the target window's box (the focused one, else the newest); top/bottom when `height * split_width_multiplier > width`, else side by side, recomputed on every arrange unless `preserve_split`; closing gives the box to the sibling; `togglesplit`, `swap`, `splitratio` |
 | `MasterLayout.kt` | Hyprland's master, orientation left: master takes `mfact` of the width, the stack shares the rest in rows; closing the master promotes the top of the stack |
 | `HyprTile.kt` | one layout per workspace (an AOSP desk), floating windows, `open`/`close`/`toggleFloating`/`swap`/`arrange`; switching the layout kind keeps the windows |
-| `FloatRules.kt` | `shouldFloat`: a `float` window rule, translucent, dialog-themed (`windowIsFloating`), listed in `floatPackages`, or a minimum size larger than the work area |
+| `FloatRules.kt` | `shouldFloat`: a `float` window rule (the built-in `DEFAULT_WINDOW_RULES` tile Settings' dialogs, then the user's), translucent, dialog-themed (`windowIsFloating`), listed in `floatPackages`, or a minimum size larger than the work area |
 
 Gaps follow Hyprland: the work area is the display's stable bounds minus `reserved`; a window
 side on the work area's edge gets `gaps_out`, an inner side `gaps_in`, so neighbours are

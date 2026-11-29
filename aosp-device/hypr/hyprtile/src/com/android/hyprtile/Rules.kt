@@ -94,6 +94,16 @@ data class WindowRule(
     }
 }
 
+/**
+ * Rules the shell applies before the user's (init.lua's come later, so they win). Settings opens
+ * its pop-ups (Bluetooth pairing, the device picker, Wi-Fi dialogs) as dialog-themed activities in
+ * tasks of their own; floated, the pairing dialog came up small and hard to read, so they tile.
+ * A rule, not code in the user's init.lua: that file is only copied on first run.
+ */
+val DEFAULT_WINDOW_RULES: List<WindowRule> = listOf(
+    WindowRule(name = "settings-dialogs", matchClass = "^com\\.android\\.settings$", float = false),
+)
+
 /** The last rule matching the window that sets [pick], Hyprland's "later rules win". */
 fun <T> List<WindowRule>.effect(packageName: String?, title: String?, pick: (WindowRule) -> T?): T? =
     lastOrNull { pick(it) != null && it.matches(packageName, title) }?.let(pick)

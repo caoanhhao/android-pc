@@ -497,7 +497,7 @@ r:set_enabled(false)
 |---|---|
 | `match.class` (`initial_class`) | Java regular expression on the package name, searched (`firefox` matches `org.mozilla.firefox`; anchor with `^...$`). In a Lua string a regex backslash is `\\` |
 | `match.title` (`initial_title`) | regular expression on the window title (the task's label) |
-| `float = true` / `tile = true` (`float = false`) | float or tile when it opens; a rule wins over the float defaults (dialogs, translucent activities). Apps that declare themselves not resizable (TCInvest, Camera) tile like the rest unless a rule floats them; one that handles size changes itself may only lay out for its tile when it starts there |
+| `float = true` / `tile = true` (`float = false`) | float or tile when it opens; a rule wins over the float defaults (dialogs, translucent activities). One rule is built in before init.lua's: Settings' own pop-ups (Bluetooth pairing, device picker, Wi-Fi dialogs) tile (`DEFAULT_WINDOW_RULES`, Rules.kt); `hl.window_rule({ match = { class = "^com\\.android\\.settings$" }, float = true })` floats them again. Apps that declare themselves not resizable (TCInvest, Camera) tile like the rest unless a rule floats them; one that handles size changes itself may only lay out for its tile when it starts there |
 | `workspace = "N"` / `"N silent"` | open on workspace N (1..1000, up to `shell.workspaces`): moved there and followed, or moved without following |
 | `workspace = "special[:name]"` / `"special:name silent"` | open on that special workspace, shown, or hidden in it (E5) |
 | `opacity = "A [I]"` | active and inactive opacity of the window (`override` words are ignored) |

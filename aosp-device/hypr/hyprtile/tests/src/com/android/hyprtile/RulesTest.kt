@@ -42,6 +42,17 @@ class RulesTest {
     }
 
     @Test
+    fun settingsDialogsTileByDefault() {
+        val pairing = WindowTraits("com.android.settings", "Settings", dialog = true)
+        assertFalse(shouldFloat(pairing, TileConfig()))
+        // Other apps' dialogs still float, and a user rule (later) floats Settings' again.
+        assertTrue(shouldFloat(WindowTraits("com.android.permissioncontroller", dialog = true), TileConfig()))
+        val user = TileConfig(windowRules = DEFAULT_WINDOW_RULES +
+            WindowRule(matchClass = "settings", float = true))
+        assertTrue(shouldFloat(pairing, user))
+    }
+
+    @Test
     fun workspaceRulesChangeLayoutAndGapsPerWorkspace() {
         val rule = WorkspaceRule(3, "code", LayoutKind.MASTER, 0, 0, "com.termux")
         assertEquals(rule, WorkspaceRule.decode(rule.encode()))
