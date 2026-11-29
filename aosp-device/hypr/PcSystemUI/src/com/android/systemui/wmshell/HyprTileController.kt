@@ -403,8 +403,10 @@ class HyprTileController(
                 tile.close(task.taskId) != null
             } else if (tile.workspaceOf(task.taskId) == layoutKey) {
                 // Already tiled here: a dialog activity opening on top of it (a permission
-                // prompt) does not make the window float.
-                false
+                // prompt) does not make the window float. An activity opening inside the task
+                // (Settings' "Pair new device") makes Shell place it at its remembered bounds
+                // again, so a tiled window gets its tile back in the same transaction.
+                tile.isTiled(task.taskId) && applied.remove(task.taskId) != null
             } else {
                 val focused = repository.getExpandedTasksIdsInDeskOrdered(deskId)
                     .firstOrNull { it != task.taskId && tile.isTiled(it) }
