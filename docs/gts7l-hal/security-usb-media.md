@@ -456,11 +456,18 @@ HAL runs and lists the decoders, but every decoder failed before a frame. Fixed 
 - seccomp kills the service before debuggerd can write a tombstone (`getppid`, `uname`,
   `setsockopt`...); bind-mount a wider `c2-extended-seccomp_policy` while debugging.
 
-Still open: with all of the above, AVC/VP9 reach the source change (1280x736, 25 CAPTURE
-buffers queued) and the bitstream buffers are consumed, but no CAPTURE buffer ever comes back;
-HEVC never reports a source change. `v4l2dec` (MMAP buffers) still decodes on the same kernel,
-so the suspects are the minigbm CAPTURE dmabufs (layout/size for `YCBCR_420_888` with
-`VIDEO_DECODER` usage) and the DMABUF bitstream plane fields.
+With all of the above, Artemis streams through `c2.v4l2.avc.decoder` (Surface mode, IGBA pool)
+and the picture updates. Still open:
+- Blocky corruption in parts of the picture (mostly the top rows), lasting until those areas
+  change.
+- After a few good frames, iris returns most CAPTURE (OPB, split mode) buffers with
+  `bytesused=0` (verbose `V4L2Decoder` log: "Recycle empty buffer"), so frames are lost. In
+  ByteBuffer mode (CodecCheck) the works without output pile up until CCodec stops feeding
+  input. `v4l2dec` (MMAP, whole access units, small timestamps) does not show it. Differences
+  to try next: Codec2 sends SPS/PPS as a separate CSD buffer, uses gralloc DMABUF CAPTURE
+  buffers, and stamps each buffer with `tv_sec = bitstreamId` (1 s apart).
+- The iris firmware holds the last decoded frame until the next input arrives (gen1 has no
+  decode-order output in the driver).
 
 Untested, for the first flash of the merged build:
 - `service list | grep IComponentStore/default`, `dumpsys android.hardware.media.c2.IComponentStore/default`
