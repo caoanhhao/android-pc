@@ -1965,15 +1965,19 @@ operation ends, so the system could suspend again before system_server and Syste
 `onAuthenticationSucceeded`. The HAL now takes a 3 s kernel wake lock (`/sys/power/wake_lock`,
 `gts7l_fingerprint`; sepolicy `wakelock_use`) at every finger interrupt.
 
-The wake lock file is `radio:wakelock 0660`, so the service also runs in group `wakelock`
-(without it every write failed with EACCES).
+The wake lock file is `radio:wakelock 0660` and taking a lock needs `CAP_BLOCK_SUSPEND`, so
+the service runs in group `wakelock` with `capabilities BLOCK_SUSPEND` (without them every
+write failed, EACCES then EPERM).
 
 Tested on `eng.caoanh.20261129.1909` (vendor rebuilt, flashed with `--keep-data`), password
 lock and one finger enrolled: power key to sleep, enrolled finger on the key → the HAL matched
 (scores 48, 71, 67) and PowerManager woke with `WAKE_REASON_BIOMETRIC`, keyguard went straight
 away (`keyguardDone`), three times out of three; a wrong finger got `onAuthenticationFailed`
 and stayed locked. Those touches came 0.4-2 s after the screen went off, before the kernel
-entered s2idle (and before the wake lock had its group).
+entered s2idle (and before the wake lock had its group). Then, after the screen had been off
+long enough for repeated `PM: suspend entry (s2idle)`, a touch woke the system from s2idle,
+matched (score 58) and unlocked to the desktop (the driver's 1 s wakeup event alone carried
+it, the HAL's lock still failed with EPERM).
 
 ## 26. Where Winds Meet: the SIGSEGV after Resume is not a GPU crash (2026-11-28)
 

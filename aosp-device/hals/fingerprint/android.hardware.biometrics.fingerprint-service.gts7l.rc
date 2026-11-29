@@ -1,8 +1,10 @@
 service vendor.fingerprint-gts7l /vendor/bin/hw/android.hardware.biometrics.fingerprint-service.gts7l
     class late_start
     user system
-    # wakelock: /sys/power/wake_lock (radio:wakelock 0660), held from each finger interrupt
+    # /sys/power/wake_lock (radio:wakelock 0660, and CAP_BLOCK_SUSPEND to take one), held
+    # from each finger interrupt
     group system wakelock
+    capabilities BLOCK_SUSPEND
     shutdown critical
 
 # Templates, as the stock HAL keeps them (fp/User_<n>/...).
