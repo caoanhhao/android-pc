@@ -15,6 +15,13 @@ import kotlin.math.roundToInt
  * init.lua's value ([base], from HyprLauncher's SettingsInfoProvider).
  */
 class SecureStore(private val cr: ContentResolver) : PreferenceDataStore() {
+    /**
+     * Off while the screen is inflated: preferences persist the value they start with
+     * (onSetInitialValue), which would turn every unset setting into a set one. Only the
+     * user's changes may write.
+     */
+    var acceptWrites = false
+
     /** init.lua's values by Settings.Secure name; empty when the launcher did not answer. */
     var base: Map<String, String> = loadBase()
         private set
@@ -44,6 +51,7 @@ class SecureStore(private val cr: ContentResolver) : PreferenceDataStore() {
     }
 
     private fun write(key: String, value: String) {
+        if (!acceptWrites) return
         val s = ShellSettings.byKey(key) ?: return
         val bad = s.check(value)
         if (bad != null) {
@@ -56,6 +64,7 @@ class SecureStore(private val cr: ContentResolver) : PreferenceDataStore() {
     override fun getString(key: String, defValue: String?): String? = effective(key) ?: defValue
 
     override fun putString(key: String, value: String?) {
+        if (!acceptWrites) return
         if (value.isNullOrBlank()) Settings.Secure.putString(cr, key, null) else write(key, value.trim())
     }
 

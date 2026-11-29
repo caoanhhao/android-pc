@@ -36,8 +36,11 @@ class DesktopSettingsFragment : PreferenceFragmentCompat() {
     /** (Re)builds the screen, so every preference reads its value from [store] again. */
     private fun inflate() {
         // The data store must be in place before inflation: preferences read their value then.
+        // They also write it back then, which the store ignores until inflation is over.
+        store.acceptWrites = false
         preferenceManager.preferenceDataStore = store
         setPreferencesFromResource(R.xml.desktop_settings, null)
+        store.acceptWrites = true
         forEach(preferenceScreen) { p ->
             if (ShellSettings.byKey(p.key) == null) return@forEach
             p.onPreferenceChangeListener = Preference.OnPreferenceChangeListener { pref, _ ->
