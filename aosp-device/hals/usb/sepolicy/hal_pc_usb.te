@@ -9,8 +9,8 @@ get_prop(hal_pc_usb, usb_control_prop)
 r_dir_file(hal_pc_usb, sysfs_udc)
 allow hal_pc_usb sysfs_udc:file rw_file_perms;
 
-# Watching the FunctionFS mounts for daemons (adbd, the MTP server) coming and going.
-allow hal_pc_usb functionfs:dir { watch watch_reads };
+# Creating and removing the on-demand functions (rndis.gs4, ncm.gs9, midi.gs5).
+allow hal_pc_usb configfs:dir { create rmdir };
 
 # vendor.usb.gadget.hal (taking the gadget over from init) and
 # persist.vendor.usb.gadget.acm (keep the ACM console in every configuration).
