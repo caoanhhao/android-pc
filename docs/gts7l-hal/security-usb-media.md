@@ -441,6 +441,27 @@ core policy already lets `mediacodec` use `video_device`). The module builds and
 build passed; **it has not run on the tablet**. Encoders are not exposed (v4l2_codec2's encoders
 are AVC/VP8/VP9 and none was tested on iris).
 
+**On the tablet (2026-11-29, Artemis/Moonlight "video stream establishment failed: -5").** The
+HAL runs and lists the decoders, but every decoder failed before a frame. Fixed so far:
+- `VIDIOC_REQBUFS` EINVAL ("current session not supported(-22)"): v4l2_codec2 set the coded size
+  as a default `ui::Size`, which is -1x-1; iris aligns that to 0x0 and refuses it. Pass 0x0
+  (`tools/patches/aosp17-v4l2-codec2-iris.patch`, applied in `aosp/external/v4l2_codec2`).
+- Firmware crash `sys error ... deadbead`: v4l2_codec2 streamed the CAPTURE queue with an
+  "initial EOS buffer" before the first source change. iris takes CAPTURE buffers only after
+  it; the same patch drops that buffer (drain already copes without it).
+- `QBUF` EFAULT on the bitstream queue: iris sized it for a 4K frame (6.6 MB, 13 MB for VP9)
+  and ignored the client's 2 MB. Kernel patch 0314 keeps the client's `sizeimage`.
+- SIGSEGV in `VideoFramePool::getBufferIdFromGraphicBlock`: plain gralloc blocks (basic pool,
+  IGBA) have no bufferpool data. Same patch: key them by their dmabuf id.
+- seccomp kills the service before debuggerd can write a tombstone (`getppid`, `uname`,
+  `setsockopt`...); bind-mount a wider `c2-extended-seccomp_policy` while debugging.
+
+Still open: with all of the above, AVC/VP9 reach the source change (1280x736, 25 CAPTURE
+buffers queued) and the bitstream buffers are consumed, but no CAPTURE buffer ever comes back;
+HEVC never reports a source change. `v4l2dec` (MMAP buffers) still decodes on the same kernel,
+so the suspects are the minigbm CAPTURE dmabufs (layout/size for `YCBCR_420_888` with
+`VIDEO_DECODER` usage) and the DMABUF bitstream plane fields.
+
 Untested, for the first flash of the merged build:
 - `service list | grep IComponentStore/default`, `dumpsys android.hardware.media.c2.IComponentStore/default`
   should list the three `c2.v4l2.*` decoders, `logcat -s android.hardware.media.c2-service.gts7l`.
