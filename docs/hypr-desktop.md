@@ -2533,6 +2533,41 @@ Not checked: the input method case (LatinIME's palette over another window), the
 `mCurrentFocus` on the previous window while a floating window was up; a WindowManager bug,
 fixed in `aosp17-wm-pinned-focus.patch` ("Stacking and resizing tiles").
 
+## Back at an app's root (2026-11-29)
+
+Bug: pressing Back in some apps hid the window, and it could only be brought back from the
+launcher. What Back at a task's root does depends on the app (seen on Waydroid):
+
+| App | What happens |
+|---|---|
+| Termux (its root activity finishes) | TRANSIT_CLOSE: the task is gone, also from recents; a clean close |
+| Settings (opts in to `OnBackInvokedCallback`) | nothing; the root page stays |
+| Chromium (no opt-in, `moveTaskToBack`) | WindowManager hands the back to Shell (`onBackOnTaskRoot`); with `enable_back_navigation_desktop_app_no_minimize` Shell minimizes the task into its desk's minimization root. A TRANSIT_TO_BACK request is minimized too (`handleTaskClosing`) |
+| TCInvest | ignores Back on its login page (logged in not tried) |
+
+A minimized window stayed in the shell's state (`taskMinimized`), the bar (dimmed icon) and
+ALT + Tab (dimmed), but on Waydroid the host keeps `ALT + TAB`, and the overview drew it at its
+last bounds behind the windows that took its tile: invisible and not clickable. Its tile
+closed, and every sync then asked WindowManager to put the task in the floating layer
+(`setAlwaysOnTop`); the task info never caught up, so each sync asked again, ten
+transitions a second, also after the window came back.
+
+Decision: a window Back sends away while its task lives is **minimized**, as Shell does: the
+app keeps its state (Chromium's tabs), and Hyprland has no minimize of its own to follow. It
+stays listed in the bar, ALT + Tab and the overview, and selecting it brings it back
+(`focuswindow`: unminimized, tiled again, focused). Apps that finish their root close as before.
+
+- The overview draws a workspace's minimized windows in a row along the bottom of its cell,
+  above the other windows, each from its last snapshot in its window's shape (hyprtile's
+  `minimizedShelf`, host tests in `OverviewTest`); click or Enter brings one back.
+- `HyprTileController` leaves minimized tasks' layer alone and asks for an always-on-top state
+  once until the task info shows it (`layerAsked`).
+
+Checked on Waydroid (test data, PcSystemUI and HyprLauncher in the overlay): Chromium tiled
+next to Files and Settings, Back until its root: minimized (`hyprctl clients`: `hidden: 1`), no
+`setAlwaysOnTop` transitions after it; the overview shows it at the bottom of workspace 1's
+cell; a click brings it back into a tile with the focus.
+
 ## As built
 
 | Piece | Where | Process | What it does |
@@ -2601,6 +2636,9 @@ Added by Phase E (details in each section):
   one wallpaper for every workspace; no fingerprint.
 - **ALT + Tab (E4).** The first press cannot go backwards; `ALT + <key>` binds still run
   while the strip is up.
+- **Back at an app's root.** Apps that do not opt in to predictive back are minimized, not
+  closed (Shell's behaviour, kept on purpose: "Back at an app's root"); they come back from
+  the overview's bottom row, the bar or ALT + Tab.
 - **Real PC.** Phase E ran on Waydroid only: SELinux enforcing (hyprtopd's domain, the IPC
   sockets) and the stick are unchecked.
 

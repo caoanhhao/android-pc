@@ -18,6 +18,8 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import android.window.TaskSnapshotManager
+import com.android.hyprtile.Box
+import com.android.hyprtile.minimizedShelf
 import java.util.concurrent.Executors
 import kotlin.math.ceil
 import kotlin.math.min
@@ -151,8 +153,12 @@ class Overview(private val desktop: Desktop) {
                 val name = state.specials[ws]
                 if (name != null) desktop.dispatch("togglespecialworkspace", name) else desktop.dispatch("workspace", "$ws")
             }
-            // Back to front, so the front window is drawn last.
-            for (w in state.on(ws).asReversed()) {
+            // Back to front, so the front window is drawn last; minimized windows (Back at an
+            // app's root minimizes it) in a row along the bottom, above the others.
+            val (minimized, placed) = state.on(ws).partition { it.minimized }
+            val shelf = minimizedShelf(workArea(), minimized.map { it.bounds.width() to it.bounds.height() })
+                .zip(minimized) { b, w -> w.copy(bounds = Rect(b.left, b.top, b.right, b.bottom)) }
+            for (w in placed.asReversed() + shelf) {
                 val v = ImageView(ctx)
                 v.tag = w
                 v.scaleType = ImageView.ScaleType.FIT_XY
@@ -168,7 +174,7 @@ class Overview(private val desktop: Desktop) {
                     v.scaleType = ImageView.ScaleType.CENTER_INSIDE
                     v.setImageDrawable(desktop.apps.iconOf(w.packageName))
                 }
-                if (w.minimized) v.alpha = 0.4f
+                if (w.minimized) v.alpha = 0.7f
                 v.contentDescription = w.title.ifEmpty { desktop.apps.label(w.packageName) }
                 v.tooltipText = v.contentDescription
                 v.setOnClickListener { hide(); desktop.dispatch("focuswindow", "${w.taskId}") }
@@ -185,6 +191,11 @@ class Overview(private val desktop: Desktop) {
         }
         grid.requestLayout()
     }
+
+    /** The display without the bar and the system bars, in display coordinates. */
+    private fun workArea(): Box = state.workArea.takeIf { !it.isEmpty }
+        ?.let { Box(it.left, it.top, it.right, it.bottom) }
+        ?: Box(0, 0, desktop.display.mode.physicalWidth, desktop.display.mode.physicalHeight)
 
     /** Lays the workspaces out in a near-square grid of display-shaped cells. */
     private fun layoutCells(width: Int, height: Int) {

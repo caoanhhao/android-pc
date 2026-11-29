@@ -232,6 +232,8 @@ class HyprTileController(
     private val specialMoves = HashMap<IBinder, Pair<Boolean, Set<Int>>>()
     /** Requests this controller saw: the trigger task and whether it was visible before. */
     private val requests = HashMap<IBinder, Pair<Int, Boolean>>()
+    /** The always-on-top state last asked of each task, until its task info shows it. */
+    private val layerAsked = HashMap<Int, Boolean>()
     /** Pinned windows brought back from minimized: they take the focus once shown (E1). */
     private val focusWhenShown = HashSet<Int>()
     /** Where a window really is when a transition starts (a mouse-dragged window), absolute. */
@@ -450,9 +452,15 @@ class HyprTileController(
      */
     private fun updateLayer(task: RunningTaskInfo, wct: WindowContainerTransaction) {
         val on = zRank(task.taskId) > 0
-        if (task.configuration.windowConfiguration.isAlwaysOnTop != on) {
-            wct.setAlwaysOnTop(task.token, on)
+        if (task.configuration.windowConfiguration.isAlwaysOnTop == on) {
+            layerAsked.remove(task.taskId)
+            return
         }
+        // Asked already and the task info has not caught up: a request WindowManager takes as
+        // no change sends no new task info, and each sync would ask again (a window minimized
+        // by Back did, ten transitions a second).
+        if (layerAsked.put(task.taskId, on) == on) return
+        wct.setAlwaysOnTop(task.token, on)
     }
 
     /**
@@ -863,7 +871,9 @@ class HyprTileController(
             // theirs, and floating, special and pinned windows are put back in order among
             // themselves. Once per stacking, in case the repository lags behind.
             val zWct = WindowContainerTransaction()
+            // Minimized windows keep their layer until they come back (and tile again).
             for (id in repo.getActiveTaskIdsInDesk(deskId)) {
+                if (repo.isMinimizedTask(id)) continue
                 taskOrganizer.getRunningTaskInfo(id)?.let { updateLayer(it, zWct) }
             }
             val zNow = repo.getFreeformTasksIdsInDeskInZOrder(deskId)
@@ -880,6 +890,7 @@ class HyprTileController(
             }
         }
         applied.keys.retainAll { tile.isTiled(it) }
+        layerAsked.keys.retainAll { repo.getDeskIdForTask(it) != null }
         maximized.retainAll { tile.isTiled(it) }
         refreshCaptions()
         userFloated.retainAll { repo.getDeskIdForTask(it) != null }
