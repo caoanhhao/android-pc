@@ -342,7 +342,12 @@ hl.dsp = namespace("hl.dsp", {
     if mode ~= "area" and mode ~= "full" then error("hl.dsp.screenshot: mode is 'area' or 'full'", 2) end
     return dsp("screenshot", mode)
   end,
-  lock = function() return dsp("lock") end,
+  -- { screen_off = true }: the screen goes off too, as with the power key.
+  lock = function(t)
+    if t ~= nil and type(t) ~= "table" then error("hl.dsp.lock({ screen_off = true })", 2) end
+    if t and t.screen_off then return dsp("lock", "screen_off") end
+    return dsp("lock")
+  end,
   user_switcher = function() return dsp("userswitcher") end,
   -- Full-screen zoom around the pointer (Phase E10; Hyprland's cursor:zoom_factor):
   -- { delta = 0.5 } changes the factor, { factor = 1 } sets it (1 is no zoom).

@@ -13,13 +13,14 @@ import kotlin.math.hypot
  * | `EDGE_TOP_RIGHT` | from the right third of the top edge (before `EDGE_TOP` there) |
  * | `SWIPE_<N>_<DIR>` | N = 3..5 fingers swiping `UP`, `DOWN`, `LEFT` or `RIGHT`, anywhere |
  * | `PINCH_IN`, `PINCH_OUT` | two fingers on the wallpaper or the bar (not on a window) |
+ * | `DOUBLE_TAP` | two taps on the desktop's empty wallpaper (HyprLauncher's HOME, not [TouchRecognizer]) |
  */
 object TouchGesture {
     const val PREFIX = "GESTURE:"
 
     val EDGES = listOf("EDGE_BOTTOM", "EDGE_TOP", "EDGE_TOP_RIGHT", "EDGE_LEFT", "EDGE_RIGHT")
     val DIRS = listOf("UP", "DOWN", "LEFT", "RIGHT")
-    val NAMES: Set<String> = (EDGES + listOf("PINCH_IN", "PINCH_OUT") +
+    val NAMES: Set<String> = (EDGES + listOf("PINCH_IN", "PINCH_OUT", "DOUBLE_TAP") +
         (3..5).flatMap { n -> DIRS.map { "SWIPE_${n}_$it" } }).toSet()
 
     fun isGestureKey(key: String) = key.uppercase().startsWith(PREFIX)
@@ -37,7 +38,8 @@ object TouchGesture {
 /**
  * The default gesture binds, as phones use their edges: the bottom edge opens the overview,
  * the side edges go back; three fingers sideways switch workspace, up open the app launcher;
- * the top edge opens notifications (its right third quick settings); a pinch in the overview.
+ * the top edge opens notifications (its right third quick settings); a pinch in the overview;
+ * a double tap on the empty desktop turns the screen off and locks it.
  */
 fun defaultTouchBinds(): List<Bind> = listOf(
     Bind(emptySet(), TouchGesture.key("EDGE_BOTTOM"), "overview"),
@@ -46,6 +48,7 @@ fun defaultTouchBinds(): List<Bind> = listOf(
     Bind(emptySet(), TouchGesture.key("EDGE_TOP"), "notifications"),
     Bind(emptySet(), TouchGesture.key("EDGE_TOP_RIGHT"), "quicksettings"),
     Bind(emptySet(), TouchGesture.key("PINCH_IN"), "overview"),
+    Bind(emptySet(), TouchGesture.key("DOUBLE_TAP"), "lock", "screen_off"),
     Bind(emptySet(), TouchGesture.key("SWIPE_3_UP"), "launcher"),
     Bind(emptySet(), TouchGesture.key("SWIPE_3_LEFT"), "workspace", "e+1"),
     Bind(emptySet(), TouchGesture.key("SWIPE_3_RIGHT"), "workspace", "e-1"),

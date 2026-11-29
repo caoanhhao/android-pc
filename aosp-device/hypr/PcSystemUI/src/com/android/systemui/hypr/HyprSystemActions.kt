@@ -10,6 +10,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.RemoteException
 import android.os.SystemClock
 import android.os.UserHandle
@@ -36,7 +37,8 @@ import javax.inject.Inject
  * interactors, which Shell's graph cannot reach): `clipboardhistory` (the [HyprClipboard]
  * picker), `translate` (the selection or clipboard to Google Translate), `screenshot area|full`
  * (SystemUI's large-screen pre-capture UI / a full-screen screenshot), `lock` (the keyguard,
- * as the power menu's Lock does) and `userswitcher` (the shade's user switcher dialog).
+ * as the power menu's Lock does; `lock screen_off` also turns the screen off, as the power key
+ * does) and `userswitcher` (the shade's user switcher dialog).
  * [HyprTileController] hands these names to [dispatch]; everything runs on the main thread.
  */
 @SysUISingleton
@@ -58,13 +60,14 @@ constructor(
 
     private fun perform(name: String, arg: String): Boolean {
         val mode = if (name == "screenshot") ScreenshotMode.parse(arg) ?: return false else null
+        if (name == "lock" && arg.trim() !in setOf("", LOCK_SCREEN_OFF)) return false
         main.post {
             Log.i(TAG, "$name $arg")
             when (name) {
                 "clipboardhistory" -> clipboard.togglePicker()
                 "translate" -> translate()
                 "screenshot" -> screenshot(mode!!)
-                "lock" -> lock()
+                "lock" -> if (arg.trim() == LOCK_SCREEN_OFF) lockScreenOff() else lock()
                 "userswitcher" -> userSwitcherInteractor.showUserSwitcher(null)
             }
         }
@@ -93,6 +96,16 @@ constructor(
         } catch (e: RemoteException) {
             Log.e(TAG, "lockNow failed", e)
         }
+    }
+
+    /**
+     * What the power key does: the keyguard now (also when the user lets the screen lock some
+     * time after it goes off), then the screen off.
+     */
+    private fun lockScreenOff() {
+        lock()
+        context.getSystemService(PowerManager::class.java)?.goToSleep(SystemClock.uptimeMillis(),
+            PowerManager.GO_TO_SLEEP_REASON_POWER_BUTTON, 0)
     }
 
     /**
@@ -185,6 +198,9 @@ constructor(
         private const val TRANSLATE_COPY_WAIT_MS = 400L
         private const val CHANNEL = "hypr_shell"
         private const val NOTIFY_TRANSLATE = 1
+
+        /** `lock`'s argument that turns the screen off too. */
+        const val LOCK_SCREEN_OFF = "screen_off"
 
         /** The dispatchers this class runs. */
         val NAMES = setOf("clipboardhistory", "translate", "screenshot", "lock", "userswitcher")

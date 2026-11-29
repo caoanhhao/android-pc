@@ -1,15 +1,19 @@
 package com.android.systemui.wmshell
 
+import android.app.Activity
 import android.app.ActivityManager.RunningTaskInfo
+import android.app.Application
 import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Region
 import android.hardware.input.InputManager
+import android.os.Bundle
 import android.os.Looper
 import android.os.RemoteException
 import android.os.SystemProperties
 import android.util.Log
 import android.view.Display.DEFAULT_DISPLAY
+import android.view.GestureDetector
 import android.view.ISystemGestureExclusionListener
 import android.view.InputDevice
 import android.view.InputEvent
@@ -26,6 +30,7 @@ import com.android.hyprtile.TouchRecognizer
 import com.android.hyprtile.defaultTouchBinds
 import com.android.hyprtile.parseBind
 import com.android.wm.shell.common.ShellExecutor
+import com.android.wm.shell.desktopmode.DesktopWallpaperActivity
 import kotlin.math.hypot
 
 /**
@@ -40,7 +45,10 @@ import kotlin.math.hypot
  * - a long-press on a window's frame (its border, the gap next to it, a floating window's
  *   caption) picks the window up: dragging swaps it with the tile under the finger (a floating
  *   one lands there, or joins the layout at the left or right screen edge), releasing without
- *   moving opens [HyprWindowMenu].
+ *   moving opens [HyprWindowMenu];
+ * - a double tap on the empty desktop: Shell's [DesktopWallpaperActivity] behind the desk's
+ *   windows (this process) gets it, so only touches no window or bar took count
+ *   (HyprLauncher's HOME does the same where no desk is active).
  *
  * A gesture monitor sees every touch of the display next to the apps; only a recognized
  * gesture pilfers the pointers (the app gets a cancel), so taps, scrolls and long-presses
@@ -121,7 +129,41 @@ class HyprTouch(
         } catch (e: RemoteException) {
             Log.w(TAG, "no gesture exclusion listener: $e")
         }
+        (context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(wallpaperTaps)
         Log.i(TAG, "touch gestures on display $displayId")
+    }
+
+    /** Watches each [DesktopWallpaperActivity] for a double tap on its (empty) window. */
+    private val wallpaperTaps = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+            if (activity !is DesktopWallpaperActivity) return
+            val taps = GestureDetector(activity, object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent) = true
+
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    mainExecutor.execute { onDesktopDoubleTap() }
+                    return true
+                }
+            })
+            activity.window.decorView.setOnTouchListener { _, e -> taps.onTouchEvent(e) }
+        }
+
+        override fun onActivityStarted(activity: Activity) {}
+        override fun onActivityResumed(activity: Activity) {}
+        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivityStopped(activity: Activity) {}
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {}
+    }
+
+    /** The `DOUBLE_TAP` bind, while touch gestures are on (the keyguard hides the wallpaper). */
+    private fun onDesktopDoubleTap() {
+        if (!enabled) return
+        val bind = gestureBinds()["DOUBLE_TAP"] ?: return
+        Log.i(TAG, "gesture DOUBLE_TAP -> ${bind.dispatcher} ${bind.arg}")
+        if (!controller.dispatch(bind.dispatcher, bind.arg)) {
+            Log.w(TAG, "gesture DOUBLE_TAP: dispatch ${bind.dispatcher} ${bind.arg} refused")
+        }
     }
 
     /** Touch gestures are on (Lua `shell.touch`, `persist.hypr.touch`). */

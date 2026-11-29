@@ -47,7 +47,7 @@ Linux desktop:
 | Window management UX (layout, workspaces, animations, borders, keybinds) | Hyprland | WM Shell, inside the SystemUI process | **new: `hyprtile` in a Shell module** |
 | Bar | waybar | status bar, Launcher3 taskbar | **new, in the launcher** |
 | App launcher, overview | rofi | Launcher3 / Quickstep | **new, in the launcher** |
-| Notifications, quick settings, keyguard, volume | mako, hyprlock, ... | SystemUI | unchanged |
+| Notifications, quick settings, keyguard, volume | mako, hyprlock, ... | SystemUI | unchanged; PcSystemUI adds a Lock screen tile (screen off and locked, `lock screen_off`) |
 | Configuration | `hyprland.conf` / Lua | none | **new: Lua, in the launcher** |
 
 ## What AOSP 17's WM Shell already has
@@ -1093,6 +1093,18 @@ injector (`aosp-device/hypr/tools/touchinject/`). Still no `frameworks/base` cha
   (the nearest within 48 dp of the swipe's start): it is focused first when it is not, and the
   key follows 250 ms later. Overview also with a pinch in on the wallpaper or the bar; a tap
   on a window in the overview focuses it (the overview's click handler, unchanged).
+- **Double tap on the desktop locks** (the user, 2026-11-29): `gesture:double_tap`, by default
+  `lock screen_off` (the keyguard now, then `PowerManager.goToSleep` with the power key's
+  reason). The wallpaper's own window recognizes it, not the gesture monitor: Shell's
+  `DesktopWallpaperActivity` behind an active desk (in SystemUI's process; `HyprTouch` adds a
+  touch listener through an `ActivityLifecycleCallbacks`) and HyprLauncher's HOME where no desk
+  is active. Those windows get a touch only where no app window, bar or panel covers the
+  wallpaper (the gaps between tiles included), so a double tap in an app (or a fullscreen
+  game) never locks. The same action is PcSystemUI's Lock screen quick
+  settings tile (`HyprLockTile`, spec `lock`, in the default tile list). A device that keeps its data
+  keeps its tile list: add the tile in the QS editor or with `cmd statusbar set-tiles ...,lock,...`
+  (SystemUI overwrites a plain `settings put secure sysui_qs_tiles`). On gts7l the screen off
+  suspends Android and drops USB (docs/gts7l.md), so adb is gone until the power key wakes it.
 - **The mouse does the same.** The left button pressed without a modifier on the screen's
   outermost 4 dp (where the pointer stops at the edge; a finger's 20 dp would take presses
   inside the outer windows) and dragged inward runs the same edge gestures through the same
