@@ -3,7 +3,7 @@
 //! The sensor itself is read only by the secure app.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::thread;
 use std::time::Duration;
@@ -11,6 +11,13 @@ use std::time::Duration;
 use crate::qsee::ioctl;
 
 const GOODIX_DEV: &str = "/dev/goodix_fp";
+
+/// The kernel's user-space wake locks: `<name> <timeout ns>` holds one until the timeout.
+const WAKE_LOCK: &str = "/sys/power/wake_lock";
+/// Held from a finger interrupt on, so a touch that woke the suspended system carries through
+/// the match and the framework's wake-and-unlock (the driver's own wakeup event lasts 1 s and
+/// the clock vote ends with the operation, before system_server and SystemUI have run).
+const WAKE_LOCK_HOLD: &[u8] = b"gts7l_fingerprint 3000000000";
 
 const GF_IOC_RESET: u32 = 0x6702;
 const GF_IOC_ENABLE_IRQ: u32 = 0x6703;
@@ -153,6 +160,7 @@ impl Sensor {
             }
             let mut count = [0u8; 4];
             (&self.file).read_exact(&mut count)?;
+            hold_awake();
             break Wake::Interrupt;
         };
         self.clock_on()?;
@@ -206,5 +214,12 @@ impl Sensor {
                 break;
             }
         }
+    }
+}
+
+/// Keeps the system out of suspend for [`WAKE_LOCK_HOLD`]'s timeout.
+fn hold_awake() {
+    if let Err(e) = OpenOptions::new().write(true).open(WAKE_LOCK).and_then(|mut f| f.write_all(WAKE_LOCK_HOLD)) {
+        log::warn!("wake lock: {e}");
     }
 }
