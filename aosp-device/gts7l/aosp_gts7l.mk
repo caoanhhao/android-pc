@@ -91,6 +91,10 @@ PRODUCT_VENDOR_PROPERTIES += \
 # §28). Costs GPU speed in every Vulkan app; not yet narrowed down to one of the three.
 PRODUCT_VENDOR_PROPERTIES += \
     debug.mesa.tu.debug=sysmem,nolrz,noubwc
+# No ir3 shader preambles: a fragment shader whose preamble queries a texture size (getsize)
+# now and then hung the a650 on a full-screen downsample draw (docs/gts7l.md §30).
+PRODUCT_VENDOR_PROPERTIES += \
+    debug.mesa.ir3.shader.debug=nopreamble
 # Mesa exposes GL_ANDROID_extension_pack_es31a on the a650, as stock declares: Play hides
 # apps that require opengles.aep (Genshin Impact) without it.
 PRODUCT_COPY_FILES += \

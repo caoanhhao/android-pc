@@ -2086,7 +2086,10 @@ Still open:
 The debug aids stay in the kernel: patches 0310-0312, the lockup detectors, pseudo-NMI, and
 pstore ftrace per CPU.
 
-## 29. GPU hang after ~15 min of Where Winds Meet: a false hang interrupt (2026-11-28)
+## 29. GPU hang after ~15 min of Where Winds Meet: a false hang interrupt? (2026-11-28)
+
+**Superseded by §30:** the hang is real; the threshold below only made it rarer to catch. The
+two patches stay (0315 matches kgsl, 0314 made §30's dumps complete).
 
 With the §28 flags the game played, then lost its Vulkan device after ~15 min (2026-11-28
 21:53, uptime 2338 s; evidence in `out/gts7l/wwm-crash-2154/`):
@@ -2144,3 +2147,44 @@ Decoding a msm devcoredump on the host: build crashdec from `aosp/external/mesa3
 prints `revision: 650 (06050002)`; crashdec wants `650 (6.5.0.2)`, so fix that line first.
 Read the dump on the tablet with one `cat .../devcd*/data > file`: the device drops it after
 five minutes.
+
+## 30. GPU hang in Where Winds Meet: a shader preamble on a downsample draw (2026-11-29)
+
+On kernel #58 (§29's 0xcfffff threshold in effect, `RBBM_INTERFACE_HANG_INT_CNTL` read back as
+0x40cfffff) the game still lost its device every 5-15 min. Dumps (now complete thanks to patch
+0314; crashdec needs the `gmu-hfi:` section cut out, it asserts on it):
+
+| Time | Kernel | What | `RBBM_STATUS` |
+|---|---|---|---|
+| 21:47 | #58 | hang, no SMMU fault | 0x00e59085 |
+| 22:05 | #58, GPU pinned at 670 MHz | SMMU fault: TP/VFD read iova 0, then hang | 0x00800005 |
+| 22:26 | #59, `msm.cached_coherent=0` | hang, no SMMU fault | 0x00e794e7 |
+
+The two plain hangs are the same draw: crashdec's estimated location is IB1 offset 0x2e4, right
+after a 0x10a-dword IB2 whose last packet is `CP_DRAW_INDX_OFFSET` (tristrip, 4 vertices), and
+`CP_ROQ_AVAIL_IB1`/`IB2` are identical (0x00e30039 / 0x00010001): the CP is stuck issuing that
+draw. It is the whole content of a sysmem render pass that follows a `CP_WAIT_FOR_IDLE`, so
+nothing else is in flight: a bloom downsample, one R11G11B10F texture (1440x900, or 1920x1200
+after a settings change) sampled four times into a quarter-size R11G11B10F target. VS and FS are
+straight-line code; the FS has a late preamble (`shps`/`getone` ... `shpe`) that loads a UBO,
+queries the texture size with `getsize` (a cat5 texture instruction) and stores the results to
+consts with `stc`. The draw runs every frame and hangs once in thousands.
+
+Ruled out on the way:
+- a too-short hang threshold (§29): the interrupt fires at 0xcfffff, ~330 ms at 670 MHz, on a
+  draw that takes microseconds;
+- GPU frequency changes: devfreq had switched 13289 times in 28 min, but with `min_freq` pinned
+  to 670 MHz the next crash came 5 min later;
+- stale CPU-cached data (cached-coherent BOs): with them turned off (a kernel parameter, not
+  kept) the hang came after 6 min.
+
+Fix: `debug.mesa.ir3.shader.debug=nopreamble` (a vendor property in `aosp_gts7l.mk`, read by
+Mesa as `IR3_SHADER_DEBUG`; it is part of Turnip's shader cache key, so shaders are rebuilt).
+With it the user played well past the earlier 5-15 min without a GPU fault (2026-11-29,
+kernel #59, build 2111 with the property set at runtime). The SMMU fault at 22:05 (a NULL
+read during a `CP_DRAW_INDIRECT_MULTI`) has not come back either; if it does, it is a separate
+bug. Costs a little shader speed: uniform work runs per wave instead of once.
+
+Still open: whether the hardware or ir3 is at fault (cat5 in a late preamble on a650), and
+whether a narrower change (keep preambles, but no texture instructions in them) is enough.
+
