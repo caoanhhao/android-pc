@@ -86,11 +86,18 @@ print(t.split('__END__')[1].strip() if t.count('__END__') >= 2 else t.strip())
 PY
 }
 
-# Sends stdin to the tablet's port $1.
+# Sends stdin to the tablet's port $1. The listener starts in the background on the tablet and
+# is sometimes not up yet when this connects (refused, 2026-11-29): retried for up to 10 s.
 send() {
     python3 -I -c "
-import socket, sys
-s = socket.create_connection(('$IP', int(sys.argv[1])))
+import socket, sys, time
+for attempt in range(20):
+    try:
+        s = socket.create_connection(('$IP', int(sys.argv[1])))
+        break
+    except ConnectionRefusedError:
+        if attempt == 19: raise
+        time.sleep(0.5)
 while True:
     b = sys.stdin.buffer.read(1 << 20)
     if not b: break
@@ -204,12 +211,14 @@ out=$(bg "sync; echo 3 > /proc/sys/vm/drop_caches; head -c $N $(dev super) | sha
 log "super: readback OK"
 
 # --- boot and recovery: pushed to /tmp, checked, the partition zeroed, written, read back.
+# Each on its own port ($2): busybox nc listens without SO_REUSEADDR, so right after boot's push
+# the same port can still be in TIME_WAIT and the next listener exits at once.
 flash_img() {
-    local p=$1 img=$DIR/$1.img n h d out
+    local p=$1 port=$2 img=$DIR/$1.img n h d out
     guard "$p"; d=$(dev "$p")
     n=$(stat -c %s "$img"); h=$(sha256sum "$img" | cut -d' ' -f1)
-    tsh "rm -f /tmp/$p.img; (nc -l -p 9000 > /tmp/$p.img </dev/null &); sleep 1" >/dev/null
-    send 9000 < "$img"
+    tsh "rm -f /tmp/$p.img; (nc -l -p $port > /tmp/$p.img </dev/null &); sleep 1" >/dev/null
+    send "$port" < "$img"
     out=$(tsh "sleep 2; [ \"\$(sha256sum /tmp/$p.img | cut -d' ' -f1)\" = $h ] || { echo PUSH-MISMATCH; exit; }
 dd if=/dev/zero of=$d bs=4096 count=$((SIZE[$p] / 4096)) 2>/dev/null; dd if=/tmp/$p.img of=$d bs=1M conv=fsync 2>/dev/null; sync
 echo 3 > /proc/sys/vm/drop_caches
@@ -217,8 +226,8 @@ echo 3 > /proc/sys/vm/drop_caches
     [[ $out == *READBACK-OK* ]] || die "$p: $out"
     log "$p: $n bytes, readback OK"
 }
-flash_img boot
-flash_img recovery
+flash_img boot 9000
+flash_img recovery 9002
 
 # --- Zeroed ranges: userdata and metadata headers, dtbo header, param byte 0, misc's command.
 zero() {
