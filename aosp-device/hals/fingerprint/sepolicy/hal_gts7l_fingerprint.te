@@ -15,3 +15,6 @@ allow hal_gts7l_fingerprint gts7l_goodix_fp_device:chr_file rw_file_perms;
 # Templates and ids (/data/vendor/biometrics, made by the service's rc).
 allow hal_gts7l_fingerprint gts7l_fingerprint_data_file:dir create_dir_perms;
 allow hal_gts7l_fingerprint gts7l_fingerprint_data_file:file create_file_perms;
+
+# A timed wake lock from each finger interrupt, so a touch with the screen off wakes and unlocks.
+wakelock_use(hal_gts7l_fingerprint)
