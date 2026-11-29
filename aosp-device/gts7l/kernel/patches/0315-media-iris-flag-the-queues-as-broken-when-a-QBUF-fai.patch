@@ -1,0 +1,41 @@
+From 4bcf3e4954431d9cf206fe8de76713cc022616e3 Mon Sep 17 00:00:00 2001
+From: caoanhhao <caoanhhao2@gmail.com>
+Date: Sun, 29 Nov 2026 13:43:25 +0700
+Subject: [PATCH] media: iris: flag the queues as broken when a QBUF fails in
+ error state
+
+Once an instance is in IRIS_INST_ERROR (e.g. after a firmware crash),
+buf_queue completes every buffer at once with VB2_BUF_STATE_ERROR and
+nothing else. A client that recycles empty CAPTURE buffers, as Android's
+v4l2_codec2 does, then spins on QBUF/DQBUF forever: 220% CPU and logcat
+flooded at 90k lines per second on the tablet.
+
+Mark both vb2 queues as in error there too, as the session error paths
+already do, so QBUF/DQBUF return -EIO and poll reports EPOLLERR.
+
+caoanhhao used AI to code
+---
+ drivers/media/platform/qcom/iris/iris_vb2.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_vb2.c b/drivers/media/platform/qcom/iris/iris_vb2.c
+index 8fbd67b18..2b5bf0983 100644
+--- a/drivers/media/platform/qcom/iris/iris_vb2.c
++++ b/drivers/media/platform/qcom/iris/iris_vb2.c
+@@ -340,6 +340,13 @@ void iris_vb2_buf_queue(struct vb2_buffer *vb2)
+ 	if (ret) {
+ 		iris_inst_change_state(inst, IRIS_INST_ERROR);
+ 		v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_ERROR);
++		/*
++		 * Flag both queues as broken: a client that recycles empty CAPTURE buffers (Android's
++		 * v4l2_codec2) otherwise spins on QBUF/DQBUF forever once the session is dead, e.g.
++		 * after a firmware crash. With the queues in error, QBUF/DQBUF fail with -EIO and poll
++		 * reports EPOLLERR, so the client sees the error and tears the session down.
++		 */
++		iris_vb2_queue_error(inst);
+ 	}
+ 	mutex_unlock(&inst->lock);
+ }
+-- 
+2.56.1
+
