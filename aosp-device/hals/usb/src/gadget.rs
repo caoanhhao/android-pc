@@ -9,12 +9,21 @@
 //!
 //! A FunctionFS function (adb, MTP, PTP) can bind only once its daemon wrote the
 //! descriptors, and the kernel unbinds the whole gadget when such a daemon closes its
-//! endpoint 0 (adbd restarting for `adb root`, for one). A monitor thread watches the
-//! FunctionFS mounts and binds the gadget again whenever everything it needs is ready.
+//! endpoint 0 (adbd restarting for `adb root`, for one). A monitor thread binds the gadget
+//! again whenever everything it needs is ready.
+//!
+//! Every function switch races adbd: unbinding the gadget ends its USB connection, and it
+//! closes its old endpoints and writes its descriptors again a little later. A bind in
+//! between uses the old endpoints, and adbd closing them unbinds the gadget again, so the
+//! monitor has to notice that and bind once adbd is back. FunctionFS creates its endpoint
+//! files without inotify events, so the monitor polls for them while a bind is pending,
+//! and otherwise sleeps on the UDC's `state` attribute, which the kernel notifies when the
+//! gadget is unbound or disconnected.
 
-use std::ffi::CString;
-use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
-use std::path::PathBuf;
+use std::fs::File;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::FileExt;
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -33,8 +42,11 @@ use crate::props;
 /// How long a request waits for its FunctionFS daemons before answering anyway; the
 /// monitor binds the gadget once they are ready. The framework gives up after 2.5 s.
 const FFS_WAIT: Duration = Duration::from_millis(2000);
-/// The monitor re-checks this often even without an inotify event.
-const MONITOR_INTERVAL: Duration = Duration::from_secs(30);
+/// While a bind waits for a FunctionFS daemon, the monitor checks for its endpoints this
+/// often. adbd waits 1 s for the bind before it starts over.
+const FFS_POLL: Duration = Duration::from_millis(100);
+/// Otherwise the monitor re-checks this often even without a UDC state change.
+const MONITOR_INTERVAL: Duration = Duration::from_secs(2);
 /// How long the host gets to notice a disconnect before the gadget comes back.
 const DISCONNECT_WAIT: Duration = Duration::from_millis(100);
 
@@ -191,27 +203,21 @@ impl UsbGadget {
     }
 
     fn monitor(&self) {
-        let inotify = match Inotify::new() {
-            Ok(inotify) => Some(inotify),
-            Err(err) => {
-                warn!("inotify: {err}; checking every {MONITOR_INTERVAL:?}");
-                None
-            }
-        };
-        let mut watched = Vec::<PathBuf>::new();
+        let mut watch: Option<UdcState> = None;
         loop {
-            if let Some(inotify) = &inotify {
-                for dir in self.gadget.ffs_dirs() {
-                    if !watched.contains(&dir) {
-                        match inotify.watch(&dir) {
-                            Ok(()) => watched.push(dir),
-                            Err(err) => warn!("watch {}: {err}", dir.display()),
-                        }
+            if watch.is_none() {
+                watch = self.controller().and_then(|udc| match UdcState::open(&Path::new(UDC_CLASS).join(udc)) {
+                    Ok(watch) => Some(watch),
+                    Err(err) => {
+                        warn!("UDC state: {err}; checking every {MONITOR_INTERVAL:?}");
+                        None
                     }
-                }
-                inotify.wait(MONITOR_INTERVAL);
-            } else {
-                thread::sleep(MONITOR_INTERVAL);
+                });
+            }
+            let timeout = if self.bind_pending() { FFS_POLL } else { MONITOR_INTERVAL };
+            match &watch {
+                Some(watch) => watch.wait(timeout),
+                None => thread::sleep(timeout),
             }
             let state = self.lock();
             if state.taken_over {
@@ -219,6 +225,12 @@ impl UsbGadget {
                 self.state.1.notify_all();
             }
         }
+    }
+
+    /// Whether the plan wants the gadget bound but it is not (waiting for a daemon).
+    fn bind_pending(&self) -> bool {
+        let state = self.lock();
+        state.taken_over && state.plan.as_ref().is_some_and(|p| !p.is_empty()) && self.gadget.udc().is_none()
     }
 }
 
@@ -273,40 +285,35 @@ impl IUsbGadget for UsbGadget {
     }
 }
 
-/// An inotify instance watching directories for files created and deleted.
-struct Inotify {
-    fd: OwnedFd,
+/// A UDC's `state` attribute (`not attached`, `configured`, ...), polled for the kernel's
+/// change notifications.
+struct UdcState {
+    file: File,
 }
 
-impl Inotify {
-    fn new() -> std::io::Result<Self> {
-        // SAFETY: inotify_init1 takes no pointers; the result is checked.
-        let fd = unsafe { libc::inotify_init1(libc::IN_CLOEXEC | libc::IN_NONBLOCK) };
-        if fd < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        // SAFETY: fd was just created and is owned by nothing else.
-        Ok(Self { fd: unsafe { OwnedFd::from_raw_fd(fd) } })
+impl UdcState {
+    fn open(udc: &Path) -> std::io::Result<Self> {
+        let file = File::open(udc.join("state"))?;
+        let this = Self { file };
+        this.consume();
+        Ok(this)
     }
 
-    fn watch(&self, dir: &std::path::Path) -> std::io::Result<()> {
-        use std::os::unix::ffi::OsStrExt;
-        let path = CString::new(dir.as_os_str().as_bytes())?;
-        let mask = libc::IN_CREATE | libc::IN_DELETE | libc::IN_MOVED_TO;
-        // SAFETY: path is a valid NUL-terminated string for the duration of the call.
-        if unsafe { libc::inotify_add_watch(self.fd.as_raw_fd(), path.as_ptr(), mask) } < 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        Ok(())
+    /// Reads the attribute; sysfs reports the next change only after a read.
+    fn consume(&self) {
+        let mut buf = [0_u8; 64];
+        let _ = self.file.read_at(&mut buf, 0);
     }
 
-    /// Waits up to `timeout` for events and discards them; the caller re-reads the state.
+    /// Waits up to `timeout` for the state to change.
     fn wait(&self, timeout: Duration) {
-        if !matches!(pchal::poll::readable(self.fd.as_fd(), timeout), Ok(true)) {
-            return;
+        // A sysfs attribute is always readable; a change shows as POLLPRI | POLLERR.
+        let mut pollfd = libc::pollfd { fd: self.file.as_raw_fd(), events: libc::POLLPRI, revents: 0 };
+        let millis = libc::c_int::try_from(timeout.as_millis()).unwrap_or(libc::c_int::MAX);
+        // SAFETY: pollfd is a valid array of one element for the duration of the call, and
+        // the descriptor stays open while self is borrowed.
+        if unsafe { libc::poll(&mut pollfd, 1, millis) } > 0 {
+            self.consume();
         }
-        let mut buf = [0_u8; 4096];
-        // SAFETY: buf is valid for writes of its length. The fd is non-blocking.
-        while unsafe { libc::read(self.fd.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
     }
 }

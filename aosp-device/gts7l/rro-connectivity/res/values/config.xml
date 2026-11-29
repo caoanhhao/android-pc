@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Only eth%d is wired Ethernet here (USB adapters; cdc_ncm ones are found by driver).
+         The default "*" means "(usb|eth)\\d+" since Android 15, which takes the gadget's own
+         usb0 (RNDIS/NCM tethering, the bring-up NCM link) as an Ethernet uplink: the
+         Ethernet service runs a DHCP client on it next to the tethering DHCP server. -->
+    <string translatable="false" name="config_ethernet_iface_regex">eth\\d+</string>
+</resources>
