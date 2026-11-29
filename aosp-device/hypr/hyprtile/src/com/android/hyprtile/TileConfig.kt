@@ -34,7 +34,7 @@ data class TileConfig(
     /** Packages that always float (`persist.hypr.float_packages`; Lua has window rules). */
     val floatPackages: Set<String> = emptySet(),
     /** Hyprland's window rules (float, tile, workspace, opacity), later ones win. */
-    val windowRules: List<WindowRule> = emptyList(),
+    val windowRules: List<WindowRule> = DEFAULT_WINDOW_RULES,
 ) {
     init {
         require(gapsIn >= 0 && gapsOut >= 0) { "gaps must not be negative" }

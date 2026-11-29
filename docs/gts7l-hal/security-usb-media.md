@@ -441,6 +441,71 @@ core policy already lets `mediacodec` use `video_device`). The module builds and
 build passed; **it has not run on the tablet**. Encoders are not exposed (v4l2_codec2's encoders
 are AVC/VP8/VP9 and none was tested on iris).
 
+**On the tablet (2026-11-29, Artemis/Moonlight "video stream establishment failed: -5").** The
+HAL runs and lists the decoders, but every decoder failed before a frame. Fixed so far:
+- `VIDIOC_REQBUFS` EINVAL ("current session not supported(-22)"): v4l2_codec2 set the coded size
+  as a default `ui::Size`, which is -1x-1; iris aligns that to 0x0 and refuses it. Pass 0x0
+  (`tools/patches/aosp17-v4l2-codec2-iris.patch`, applied in `aosp/external/v4l2_codec2`).
+- Firmware crash `sys error ... deadbead`: v4l2_codec2 streamed the CAPTURE queue with an
+  "initial EOS buffer" before the first source change. iris takes CAPTURE buffers only after
+  it; the same patch drops that buffer (drain already copes without it).
+- `QBUF` EFAULT on the bitstream queue: iris sized it for a 4K frame (6.6 MB, 13 MB for VP9)
+  and ignored the client's 2 MB. Kernel patch 0314 keeps the client's `sizeimage`.
+- SIGSEGV in `VideoFramePool::getBufferIdFromGraphicBlock`: plain gralloc blocks (basic pool,
+  IGBA) have no bufferpool data. Same patch: key them by their dmabuf id.
+- seccomp kills the service before debuggerd can write a tombstone (`getppid`, `uname`,
+  `setsockopt`...); bind-mount a wider `c2-extended-seccomp_policy` while debugging.
+
+With all of the above, Artemis streams through `c2.v4l2.avc.decoder` (Surface mode, IGBA pool)
+and the picture updates. The corruption, the lost frames and the "Video Decoder Crashed" dialog
+that followed had one cause, plus two smaller bugs (2026-11-29, afternoon):
+- **Stale input bitstream (CPU cache).** Codec2's linear input blocks come from the dmabuf
+  heap `system`, which is cached; mainline has no `system-uncached` heap, which Codec2 would
+  pick otherwise. The client writes the bitstream with the CPU and never issues
+  `DMA_BUF_IOCTL_SYNC`, and videobuf2 keeps a dmabuf that is queued again on the same index
+  mapped without any cache maintenance (`__prepare_dmabuf` skips planes whose dmabuf did not
+  change). The firmware then reads old bytes from memory: blocky pictures that last until the
+  area changes, CAPTURE buffers returned empty (`bytesused=0`, "Recycle empty buffer") after a
+  few frames, and with enough garbage a firmware crash (`sys error ... deadbead`). Artemis then
+  saw no output for 10 s and threw `DecoderHungException` ("Frames in-out: 38, 8").
+  Reproduced with `v4l2dec` (`docs/gts7l-hal/codec-check/`): input from 8 heap dmabufs on 8
+  indices stops after 8 frames; with `DMA_BUF_IOCTL_SYNC` (`END|RW`) after the CPU write it
+  decodes 90/90. Fix in `V4L2Decoder.cpp` (patch above): sync each input dmabuf for the device
+  before `QBUF`, and sync decoded CAPTURE buffers for the CPU before handing them out (ByteBuffer
+  clients read them with the CPU).
+- **ByteBuffer mode stalled after 25 frames.** The client's output pool is `BASIC_GRAPHIC`, which
+  allocates a new gralloc buffer on every fetch; `VideoFramePool` keeps a fixed set of buffers
+  (keyed by dmabuf) and drops unknown ones, so it retried forever once the set was full.
+  `DecodeComponent::getVideoFramePool` now creates a bufferpool over the gralloc allocator for
+  that case, which recycles buffers.
+- **Busy loop on a dead session.** After a firmware crash iris returns every CAPTURE buffer
+  queued to an instance in error right away, empty; v4l2_codec2 recycles empty buffers, so the
+  HAL spun at 220% CPU and flooded logcat (90k lines/s, the persistent log rotated away). Kernel
+  patch 0315 also flags both vb2 queues as broken there, so `QBUF`/`DQBUF` fail with `-EIO` and
+  the HAL reports the error.
+
+`CodecCheck decode avc_aac.mp4 c2.v4l2.avc.decoder` (B-frames, ByteBuffer mode): 90 in, 90 out,
+EOS, 513 ms; `vp9.webm` through `c2.v4l2.vp9.decoder`: 90/90. (The `Killed` that CodecCheck
+prints after the result also happens with the software decoders.)
+
+On the tablet with both libraries bind-mounted: Artemis streamed 1280x720 for several minutes,
+then 2560x1600 full screen (`list_resolution` in Artemis' preferences, the panel's own size), clean
+picture, `c2.v4l2.avc.decoder`. After about four minutes at 2560x1600 another session restarted
+Wi-Fi (`wpa_supplicant` killed); ten seconds later the firmware crashed (`sys error ... deadbead`)
+and Artemis went away, and the HAL fell into the busy loop that patch 0315 ends (not flashed yet).
+
+Still open:
+- **Firmware crash when the stream breaks.** The gen1 firmware dies on the broken bitstream that
+  follows a network drop. With 0315 the session fails cleanly instead of spinning; whether
+  Artemis then restarts its decoder by itself is untested.
+- **HEVC hangs** through `c2.v4l2.hevc.decoder`: Codec2 sends VPS/SPS/PPS (+SEI) as a separate
+  CSD buffer, and iris never raises the source change for it (`v4l2dec` on the same stream: one
+  unit per access unit decodes 90/90, the parameter sets split into their own buffer give 0
+  frames). H.264 copes with separate SPS and PPS buffers. Fix idea: prepend the CSD to the first
+  frame in the HAL for HEVC.
+- The iris firmware holds the last decoded frame until the next input arrives (gen1 has no
+  decode-order output in the driver).
+
 Untested, for the first flash of the merged build:
 - `service list | grep IComponentStore/default`, `dumpsys android.hardware.media.c2.IComponentStore/default`
   should list the three `c2.v4l2.*` decoders, `logcat -s android.hardware.media.c2-service.gts7l`.

@@ -1,0 +1,155 @@
+diff --git a/components/DecodeComponent.cpp b/components/DecodeComponent.cpp
+index 00880d7..be16bfe 100644
+--- a/components/DecodeComponent.cpp
++++ b/components/DecodeComponent.cpp
+@@ -198,7 +198,16 @@ std::unique_ptr<VideoFramePool> DecodeComponent::getVideoFramePool(const ui::Siz
+     auto poolId = mIntfImpl->getBlockPoolId();
+     ALOGI("Using C2BlockPool ID = %" PRIu64 " for allocating output buffers", poolId);
+     std::shared_ptr<C2BlockPool> blockPool;
+-    auto status = GetCodec2BlockPool(poolId, std::move(sharedThis), &blockPool);
++    c2_status_t status;
++    if (poolId == C2BlockPool::BASIC_GRAPHIC) {
++        // A ByteBuffer-mode client hands us the basic pool, which allocates a new gralloc buffer
++        // on every fetch. VideoFramePool keeps a fixed set of buffers and drops unknown ones, so
++        // decoding stalls once that set is used up. Recycle buffers through a bufferpool instead.
++        status = CreateCodec2BlockPool(C2PlatformAllocatorStore::GRALLOC, std::move(sharedThis),
++                                       &blockPool);
++    } else {
++        status = GetCodec2BlockPool(poolId, std::move(sharedThis), &blockPool);
++    }
+     if (status != C2_OK) {
+         ALOGE("Graphic block allocator is invalid: %d", status);
+         reportError(status);
+diff --git a/components/VideoFramePool.cpp b/components/VideoFramePool.cpp
+index 9927acf..a2b1398 100644
+--- a/components/VideoFramePool.cpp
++++ b/components/VideoFramePool.cpp
+@@ -33,25 +33,13 @@ std::optional<uint32_t> VideoFramePool::getBufferIdFromGraphicBlock(C2BlockPool&
+                                                                     const C2Block2D& block) {
+     ALOGV("%s() blockPool.getAllocatorId() = %u", __func__, blockPool.getAllocatorId());
+ 
+-    switch (blockPool.getAllocatorId()) {
+-    case V4L2AllocatorId::SECURE_GRAPHIC:
+-        FALLTHROUGH;
+-    case C2PlatformAllocatorStore::BUFFERQUEUE: {
+-        auto dmabufId = android::getDmabufId(block.handle()->data[0]);
+-        if (!dmabufId) {
+-            return std::nullopt;
+-        }
+-        return dmabufId.value();
+-    }
+-    case C2PlatformAllocatorStore::GRALLOC:
+-        FALLTHROUGH;
+-    case V4L2AllocatorId::SECURE_LINEAR: {
+-        std::shared_ptr<_C2BlockPoolData> blockPoolData =
+-                _C2BlockFactory::GetGraphicBlockPoolData(block);
+-        if (blockPoolData->getType() != _C2BlockPoolData::TYPE_BUFFERPOOL) {
+-            ALOGE("Obtained C2GraphicBlock is not bufferpool-backed.");
+-            return std::nullopt;
+-        }
++    // Blocks from a bufferpool carry its id. Every other pool (the basic gralloc pool of a
++    // ByteBuffer-mode client, IGBA and BufferQueue of a Surface-mode client) gives plain gralloc
++    // blocks without pool data, which used to be dereferenced as null: key those by the dmabuf
++    // of their first plane, unique per buffer.
++    std::shared_ptr<_C2BlockPoolData> blockPoolData =
++            _C2BlockFactory::GetGraphicBlockPoolData(block);
++    if (blockPoolData && blockPoolData->getType() == _C2BlockPoolData::TYPE_BUFFERPOOL) {
+         std::shared_ptr<BufferPoolData> bpData;
+         if (!_C2BlockFactory::GetBufferPoolData(blockPoolData, &bpData) || !bpData) {
+             ALOGE("BufferPoolData unavailable in block.");
+@@ -59,10 +47,14 @@ std::optional<uint32_t> VideoFramePool::getBufferIdFromGraphicBlock(C2BlockPool&
+         }
+         return bpData->mId;
+     }
+-    }
+ 
+-    ALOGE("%s(): unknown allocator ID: %u", __func__, blockPool.getAllocatorId());
+-    return std::nullopt;
++    auto dmabufId = android::getDmabufId(block.handle()->data[0]);
++    if (!dmabufId) {
++        ALOGE("%s(): no dmabuf id for a block of allocator %u", __func__,
++              blockPool.getAllocatorId());
++        return std::nullopt;
++    }
++    return dmabufId.value();
+ }
+ 
+ // static
+diff --git a/v4l2/V4L2Decoder.cpp b/v4l2/V4L2Decoder.cpp
+index 182c196..8d0fd81 100644
+--- a/v4l2/V4L2Decoder.cpp
++++ b/v4l2/V4L2Decoder.cpp
+@@ -8,7 +8,9 @@
+ 
+ #include <v4l2_codec2/v4l2/V4L2Decoder.h>
+ 
++#include <linux/dma-buf.h>
+ #include <stdint.h>
++#include <sys/ioctl.h>
+ 
+ #include <algorithm>
+ #include <vector>
+@@ -61,6 +63,19 @@ bool waitForDRC(const C2ConstLinearBlock& input, std::optional<VideoCodec> codec
+     return false;
+ }
+ 
++// Cache maintenance for a dmabuf the CPU writes or reads around the device. Codec2's linear
++// blocks come from the cached "system" heap when there is no "system-uncached" one (mainline
++// kernels), and their writers never issue DMA_BUF_IOCTL_SYNC. videobuf2 keeps a re-queued dmabuf
++// mapped, so without this the codec reads stale bitstream bytes from memory: corrupt pictures,
++// frames returned empty, firmware crashes.
++void syncDmabuf(int fd, uint64_t direction) {
++    struct dma_buf_sync sync = {.flags = DMA_BUF_SYNC_START | direction};
++    if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync) == 0) {
++        sync.flags = DMA_BUF_SYNC_END | direction;
++        ioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
++    }
++}
++
+ }  // namespace
+ 
+ // static
+@@ -169,10 +184,10 @@ bool V4L2Decoder::start(const VideoCodec& codec, const size_t inputBufferSize,
+         ALOGE("Failed to setup input format.");
+         return false;
+     }
+-    if (!setupInitialOutput()) {
+-        ALOGE("Unable to setup initial output");
+-        return false;
+-    }
++    // No initial EOS buffer: qcom-iris takes CAPTURE buffers only after the first
++    // V4L2_EVENT_SOURCE_CHANGE, as the stateful decoder spec says. Streaming the CAPTURE queue
++    // on the placeholder format crashes its firmware (sys error 0xdeadbead). Drain copes without
++    // it: it waits until changeResolution() starts the CAPTURE queue.
+ 
+     if (!mDevice->startPolling(mTaskRunner,
+                                ::base::BindRepeating(&V4L2Decoder::serviceDeviceTask, mWeakThis),
+@@ -199,7 +214,9 @@ bool V4L2Decoder::setupInputFormat(const uint32_t inputPixelFormat, const size_t
+     }
+ 
+     // Setup the input format.
+-    auto format = mInputQueue->setFormat(inputPixelFormat, ui::Size(), inputBufferSize, 0);
++    // Leave the coded size at 0x0 so the driver picks a placeholder until the stream tells it. A
++    // default ui::Size is -1x-1, which qcom-iris aligns to 0x0 and then refuses at VIDIOC_REQBUFS.
++    auto format = mInputQueue->setFormat(inputPixelFormat, ui::Size(0, 0), inputBufferSize, 0);
+     if (!format) {
+         ALOGE("Failed to call IOCTL to set input format.");
+         return false;
+@@ -518,6 +535,8 @@ void V4L2Decoder::pumpDecodeRequest() {
+         inputBuffer->setPlaneBytesUsed(0, request.buffer->offset + request.buffer->size);
+         std::vector<int> fds;
+         fds.push_back(std::move(request.buffer->dmabuf.handle()->data[0]));
++        // The client wrote the bitstream with the CPU: flush it to memory for the codec.
++        syncDmabuf(fds[0], DMA_BUF_SYNC_WRITE);
+         if (!std::move(*inputBuffer).queueDMABuf(fds)) {
+             ALOGE("%s(): Failed to QBUF to input queue, bitstreamId=%d", __func__, bitstreamId);
+             onError();
+@@ -668,6 +687,8 @@ void V4L2Decoder::serviceDeviceTask(bool event) {
+ 
+         if (bytesUsed > 0) {
+             ALOGV("Send output frame(bitstreamId=%d) to client", bitstreamId);
++            // Drop stale cache lines so CPU readers (ByteBuffer mode) see the decoded picture.
++            for (int fd : frame->getFDs()) syncDmabuf(fd, DMA_BUF_SYNC_READ);
+             frame->setBitstreamId(bitstreamId);
+             frame->setVisibleRect(mVisibleRect);
+             mOutputCb.Run(std::move(frame));

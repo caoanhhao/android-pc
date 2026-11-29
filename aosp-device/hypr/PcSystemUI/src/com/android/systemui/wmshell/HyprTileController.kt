@@ -59,6 +59,7 @@ import com.android.hyprtile.neighbor
 import com.android.hyprtile.parsePin
 import com.android.hyprtile.parseWindow
 import com.android.hyprtile.parseXY
+import com.android.hyprtile.DEFAULT_WINDOW_RULES
 import com.android.hyprtile.DEFAULT_WORKSPACES
 import com.android.hyprtile.MAX_WORKSPACES
 import com.android.hyprtile.WorkspaceMap
@@ -180,6 +181,8 @@ class HyprTileController(
      * parks such a window back on its workspace instead of leaving it behind every desk.
      */
     private val fullscreenFrom = HashMap<Int, FullscreenOrigin>()
+    /** The desk last seen active on each display, for windows that open with none active. */
+    private val lastActiveDesk = HashMap<Int, Int>()
     /** Tasks opened since the last sync: window rules with a workspace apply to them once. */
     private val newTasks = HashSet<Int>()
     /**
@@ -342,9 +345,12 @@ class HyprTileController(
         val closing = request.type == TRANSIT_CLOSE || request.type == TRANSIT_TO_BACK
         if (!opening && !closing) return null
         if (request.requestedLocation != null || request.userChange != null) return null
-        val deskId = repository.getActiveDeskId(task.displayId)
+        val activeDesk = repository.getActiveDeskId(task.displayId)
+        activeDesk?.let { lastActiveDesk[task.displayId] = it }
+        val adoptInto = if (activeDesk == null) adoptDesk(task, request) else null
+        val deskId = activeDesk ?: adoptInto
         Log.d(TAG, "request type=${request.type} task=${task.taskId} " +
-            "mode=${task.windowingMode} desk=$deskId")
+            "mode=${task.windowingMode} desk=$activeDesk" + (adoptInto?.let { " adopt into $it" } ?: ""))
         if (deskId == null) return null
 
         // From here on we answer for everyone below us, so they are asked exactly once. Mixed
@@ -374,6 +380,20 @@ class HyprTileController(
             inRequest = false
         }
         val wct = other?.mWct ?: WindowContainerTransaction()
+        if (adoptInto != null) {
+            // Shell's activation of the desk, as for a fullscreen launch it moves to a desk itself.
+            val controller = desktopTasksController.get()
+            controller.addMoveToDeskTaskChanges(wct, task, adoptInto)
+            controller.addDeskActivationChanges(
+                deskId = adoptInto,
+                wct = wct,
+                newTask = task,
+                addPendingLaunchTransition = true,
+                userId = repository.userId,
+                enterReason = EnterReason.APP_FREEFORM_INTENT,
+            ).invoke(transition)
+            wct.reorder(task.token, true)
+        }
         updateConfig()
         // The desk's layout, or a special workspace's (E5).
         var layoutKey: Int = deskId
@@ -456,6 +476,26 @@ class HyprTileController(
         }
         Log.d(TAG, "desk $deskId stacking: ${desired.map { z[it] }} (top first)")
         return true
+    }
+
+    /**
+     * With a fullscreen window in front and no desk active (an app Shell keeps out of the desks,
+     * or `fullscreen 0`), WindowManager's desktop-first policy launches new tasks fullscreen too
+     * ("desktop-first-but-fullscreen-visible"), outside every workspace: the Bluetooth settings
+     * from the Quick Settings tile came up fullscreen over Moonlight. As Hyprland's
+     * `new_window_takes_over_fullscreen = 2`, such a window opens tiled on the workspace that was
+     * last active instead, and the fullscreen one stays behind it. Translucent tasks (dialogs
+     * over the fullscreen app, which Shell exempts from desks) and windows `fullscreen 0` made
+     * fullscreen stay as they are. Returns the desk to open [task] in, or null.
+     */
+    private fun adoptDesk(task: RunningTaskInfo, request: TransitionRequestInfo): Int? {
+        if (request.type != TRANSIT_OPEN || task.windowingMode != WINDOWING_MODE_FULLSCREEN) return null
+        if (task.isTopActivityTransparent || task.taskId in fullscreenFrom || task.taskId in parked) return null
+        if (!desktopTasksController.isPresent) return null
+        val desks = orderedDesks(task.displayId)
+        return lastActiveDesk[task.displayId]?.takeIf { it in desks }
+            ?: workspaces(task.displayId).deskOf(currentWorkspace(task.displayId))
+            ?: desks.firstOrNull()
     }
 
     /**
@@ -2788,10 +2828,10 @@ class HyprTileController(
                 specialScaleFactor = float("special_scale_factor", d.specialScaleFactor, 0.1f..1f),
                 newIsMaster = str("new_status").trim() == "master",
                 newOnTop = bool("new_on_top", d.newOnTop),
-                windowRules = overrides.getStringArray("windowrule")?.mapNotNull {
+                windowRules = DEFAULT_WINDOW_RULES + (overrides.getStringArray("windowrule")?.mapNotNull {
                     runCatching { WindowRule.decode(it) }.onFailure { e -> Log.w(TAG, "bad window rule: $e") }
                         .getOrNull()
-                } ?: emptyList(),
+                } ?: emptyList()),
                 layout = if (str("layout") == "master") {
                     LayoutKind.MASTER
                 } else {

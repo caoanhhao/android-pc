@@ -1,0 +1,58 @@
+From c8955f8029da8a2a751442408d78e6a7452d78eb Mon Sep 17 00:00:00 2001
+From: caoanhhao <caoanhhao2@gmail.com>
+Date: Sun, 29 Nov 2026 11:52:08 +0700
+Subject: [PATCH] media: iris: honour the bitstream buffer size the client asks
+ for
+
+The decoder's OUTPUT (bitstream) sizeimage is computed for a 4K frame
+whatever the resolution: 6.6 MB, 13 MB for VP9. S_FMT ignored the size
+the client passed, so a client that allocates its own dmabufs of a
+smaller size could not queue them: Android's v4l2_codec2 hands in 2 MB
+buffers for up to 1080p and VIDIOC_QBUF failed in vb2_dc_attach_dmabuf
+(-EFAULT, dmabuf smaller than the plane).
+
+Keep a non-zero sizeimage from the client, as venus does, and check
+queued buffers against the negotiated size. The firmware takes each
+input buffer's own length.
+
+caoanhhao used AI to code
+---
+ drivers/media/platform/qcom/iris/iris_vb2.c  | 2 +-
+ drivers/media/platform/qcom/iris/iris_vdec.c | 8 +++++++-
+ 2 files changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_vb2.c b/drivers/media/platform/qcom/iris/iris_vb2.c
+index a2ea2d67f..8fbd67b18 100644
+--- a/drivers/media/platform/qcom/iris/iris_vb2.c
++++ b/drivers/media/platform/qcom/iris/iris_vb2.c
+@@ -269,7 +269,7 @@ int iris_vb2_buf_prepare(struct vb2_buffer *vb)
+ 		    vb2_plane_size(vb, 0) < iris_get_buffer_size(inst, BUF_OUTPUT))
+ 			return -EINVAL;
+ 		if (vb->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE &&
+-		    vb2_plane_size(vb, 0) < iris_get_buffer_size(inst, BUF_INPUT))
++		    vb2_plane_size(vb, 0) < inst->buffers[BUF_INPUT].size)
+ 			return -EINVAL;
+ 	}
+ 	return 0;
+diff --git a/drivers/media/platform/qcom/iris/iris_vdec.c b/drivers/media/platform/qcom/iris/iris_vdec.c
+index 9e228b704..07cd66a87 100644
+--- a/drivers/media/platform/qcom/iris/iris_vdec.c
++++ b/drivers/media/platform/qcom/iris/iris_vdec.c
+@@ -239,7 +239,13 @@ int iris_vdec_s_fmt(struct iris_inst *inst, struct v4l2_format *f)
+ 		fmt->fmt.pix_mp.height = ALIGN(f->fmt.pix_mp.height, codec_align);
+ 		fmt->fmt.pix_mp.num_planes = 1;
+ 		fmt->fmt.pix_mp.plane_fmt[0].bytesperline = 0;
+-		fmt->fmt.pix_mp.plane_fmt[0].sizeimage = iris_get_buffer_size(inst, BUF_INPUT);
++		/*
++		 * The bitstream size is sized for a 4K frame (6.6 MB, 13 MB for VP9) whatever the
++		 * resolution. A client that asks for a size of its own (Android's v4l2_codec2 hands
++		 * in 2 MB dmabufs) gets it, as venus does: the firmware takes each buffer's length.
++		 */
++		fmt->fmt.pix_mp.plane_fmt[0].sizeimage = f->fmt.pix_mp.plane_fmt[0].sizeimage ?:
++							 iris_get_buffer_size(inst, BUF_INPUT);
+ 		inst->buffers[BUF_INPUT].min_count = iris_vpu_buf_count(inst, BUF_INPUT);
+ 		inst->buffers[BUF_INPUT].size = fmt->fmt.pix_mp.plane_fmt[0].sizeimage;
+ 
+-- 
+2.56.1
+
