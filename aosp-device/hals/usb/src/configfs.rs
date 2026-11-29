@@ -66,11 +66,6 @@ impl Gadget {
         self.ffs_root.join(name).join("ep1").exists()
     }
 
-    /// The FunctionFS mounts that exist, for watching their endpoints come and go.
-    pub fn ffs_dirs(&self) -> Vec<PathBuf> {
-        ["adb", "mtp", "ptp"].iter().map(|n| self.ffs_root.join(n)).filter(|d| d.is_dir()).collect()
-    }
-
     /// Replaces the configuration with `plan`. The gadget must be unbound.
     pub fn apply(&self, plan: &Plan) -> io::Result<()> {
         let config = self.config();
@@ -170,7 +165,6 @@ mod tests {
         assert_eq!(linked, ["acm.gs8", "ffs.adb", "ncm.gs9"]);
         assert!(gadget.ffs_ready("adb"));
         assert!(!gadget.ffs_ready("mtp"));
-        assert_eq!(gadget.ffs_dirs().len(), 2);
     }
 
     #[test]
