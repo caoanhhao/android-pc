@@ -1,0 +1,108 @@
+From 7767bd2b8ff8a10b2052c53e4030ff0c01583781 Mon Sep 17 00:00:00 2001
+From: caoanhhao <caoanhhao2@gmail.com>
+Date: Mon, 30 Nov 2026 07:57:22 +0700
+Subject: [PATCH] power: supply: max77705: set the fast-charge current from the
+ battery
+
+Nothing wrote CHG_CC, so the battery charged at whatever the chip had at
+boot, 900 mA on gts7l, however much the input could give. Program it
+from the battery's constant-charge-current-max at probe, and cap writes
+at 3.15 A, the most the 6-bit field holds (3.2 A overflowed it).
+
+gts7l: 2.5 A, on trial; stock's default_charging_current is 2.1 A and it
+goes to 3.15 A only with temperature steps that nothing here does.
+gts7xlwifi: 2.1 A, so it does not drop to the old 500 mA.
+---
+ .../arm64/boot/dts/qcom/sm8250-samsung-gts7l.dts |  7 +++++--
+ .../boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts  |  2 +-
+ drivers/power/supply/max77705_charger.c          | 16 +++++++++++++++-
+ include/linux/power/max77705_charger.h           |  1 +
+ 4 files changed, 22 insertions(+), 4 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7l.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7l.dts
+index 2eaf3e95d..d360ed5a7 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7l.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7l.dts
+@@ -43,7 +43,10 @@ aliases {
+ 
+ 	/*
+ 	 * TODO(S1): gts7l battery (8000 mAh nominal) and stock limits from the
+-	 * stock DTB; S7+ values below except the capacity.
++	 * stock DTB; S7+ values below except the capacity and the charge
++	 * current: 2.5 A, on trial. Stock charges at 2.1 A by default
++	 * (default_charging_current) and goes up to 3.15 A only with its
++	 * temperature steps, which nothing does here.
+ 	 */
+ 	battery: battery {
+ 		compatible = "simple-battery";
+@@ -52,7 +55,7 @@ battery: battery {
+ 		over-voltage-threshold-microvolt = <4500000>;
+ 		charge-full-design-microamp-hours = <8000000>;
+ 		constant-charge-voltage-max-microvolt = <4350000>;
+-		constant-charge-current-max-microamp = <500000>;
++		constant-charge-current-max-microamp = <2500000>;
+ 	};
+ 
+ 	qca6390_pmu: qca6390-pmu {
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+index 15fe60371..66c0d31ea 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7xlwifi.dts
+@@ -36,7 +36,7 @@ battery: battery {
+ 		over-voltage-threshold-microvolt = <4500000>;
+ 		charge-full-design-microamp-hours = <10090000>;
+ 		constant-charge-voltage-max-microvolt = <4350000>;
+-		constant-charge-current-max-microamp = <500000>;
++		constant-charge-current-max-microamp = <2100000>;
+ 	};
+ 
+ 	qca6390_pmu: qca6390-pmu {
+diff --git a/drivers/power/supply/max77705_charger.c b/drivers/power/supply/max77705_charger.c
+index 973a774a8..b86ca50ba 100644
+--- a/drivers/power/supply/max77705_charger.c
++++ b/drivers/power/supply/max77705_charger.c
+@@ -520,7 +520,7 @@ static int max77705_set_property(struct power_supply *psy,
+ 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
+ 		err = max77705_set_integer(chg, MAX77705_CHG_CC_LIM,
+ 					   MAX77705_CURRENT_CHGIN_MIN,
+-					   MAX77705_CURRENT_CHGIN_MAX,
++					   MAX77705_CURRENT_CHG_MAX,
+ 					   MAX77705_CURRENT_CHG_STEP,
+ 					   val->intval);
+ 		break;
+@@ -644,6 +644,20 @@ static int max77705_charger_initialize(struct max77705_charger_data *chg)
+ 		max77705_set_float_voltage(chg, info->voltage_max_design_uv);
+ 	}
+ 
++	/*
++	 * Fast-charge current. Left alone, CHG_CC stays at what the chip had
++	 * at boot (900 mA on gts7l), far below what the battery takes.
++	 */
++	if (info->constant_charge_current_max_ua > 0) {
++		err = max77705_set_integer(chg, MAX77705_CHG_CC_LIM,
++					   MAX77705_CURRENT_CHGIN_MIN,
++					   MAX77705_CURRENT_CHG_MAX,
++					   MAX77705_CURRENT_CHG_STEP,
++					   info->constant_charge_current_max_ua);
++		if (err)
++			goto err;
++	}
++
+ 	err = regmap_field_write(chg->rfield[MAX77705_VCHGIN], MAX77705_VCHGIN_4_5);
+ 	if (err)
+ 		goto err;
+diff --git a/include/linux/power/max77705_charger.h b/include/linux/power/max77705_charger.h
+index b3950ce06..077d89010 100644
+--- a/include/linux/power/max77705_charger.h
++++ b/include/linux/power/max77705_charger.h
+@@ -130,6 +130,7 @@
+ #define MAX77705_CURRENT_CHG_STEP	50000
+ #define MAX77705_CURRENT_CHGIN_MIN	100000
+ #define MAX77705_CURRENT_CHGIN_MAX	3200000
++#define MAX77705_CURRENT_CHG_MAX	3150000	/* CHG_CC is 6 bits of 50 mA */
+ 
+ enum max77705_field_idx {
+ 	MAX77705_CHGPROT,
+-- 
+2.56.1
+

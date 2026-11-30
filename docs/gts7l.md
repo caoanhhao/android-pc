@@ -2220,6 +2220,15 @@ Fix, patch 0316: as a sink without a PD contract, set the input limit from Rp: 3
 the 15 W sink policy (2.97 A), or 1.5 A. With Default USB Rp it restores the probe-time
 limit. A PD contract still sets its own limit, and a hard reset falls back to Rp.
 
+A second limit sat behind the first: nothing wrote the charger's fast-charge current (`CHG_CC`),
+so `constant_charge_current` read 900 mA, and the battery never took more than that whatever
+the input allowed. Patch 0317 programs it at probe from the battery node's
+`constant-charge-current-max-microamp`, set to 2.5 A (about 0.31 C on the 8000 mAh cell) on
+trial. Stock charges at 2.1 A by default (`default_charging_current`) and goes up to 3.15 A
+(`max_charging_current`) only with its temperature steps (`swelling_*`), which nothing here
+does: watch the battery temperature while it charges at 2.5 A.
+Stock also takes 3 A input on Rp 3.0 A (`rp_current_rp3`), as patch 0316 now does.
+
 Not a hardware fault as far as the readings go: the charger, gauge and port all respond, and
 the gauge reports health Good at 277 cycles with 6742 of 7255 mAh full capacity. A 0% reading
 at 3.51 V open circuit is low for a Li-ion cell, so the gauge's empty point may be set early.
