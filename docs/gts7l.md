@@ -2236,6 +2236,21 @@ charger's AICL interrupt (`max77705_aicl_irq`) steps it down 250 mA at a time wh
 under VCHGIN (4.5 V), and on this PC port and cable it settles at 1.775 A, about 9 W. That is
 the port and cable, not the tablet; a PD wall charger gives more.
 
+On a Xiaomi PD wall charger (11:22): the sink took PDO 2, 9 V 3 A. The input limit is 1.65 A,
+the 15 W policy and stock's `pd_charging_charge_power`, and the battery charges at +2.44-2.5 A
+(the 2.5 A cap) at 38 C, against +0.9 A before. Stock charges faster only with a PPS charger,
+through the PCA9468 direct charger (`dc_step_chg_*`, up to 8 A into the battery). We have no
+driver for it, and the sink never asks for an APDO.
+
+Patch 0318: on Rp 3.0 A the input target is 3 A, like stock's `rp_current_rp3`. The 14.85 W cap
+gave 2.97 A, which the charger reads back as 2.975 A (25 mA steps). `set_ilim()` could never
+step under it and logged "cannot set the Rp input limit" on every CC update.
+
+Measuring without a USB cable: adb runs over Wi-Fi on the tablet's `wlan0` address, port 5555
+(`service.adb.tcp.port`; 192.168.240.x is Waydroid, not the tablet). A logger,
+`/data/local/tmp/chglog.sh` started with `setsid nohup` from root adb, appends the supplies'
+state to `/data/local/tmp/chg.log` every 10 s.
+
 Not a hardware fault as far as the readings go: the charger, gauge and port all respond, and
 the gauge reports health Good at 277 cycles with 6742 of 7255 mAh full capacity. A 0% reading
 at 3.51 V open circuit is low for a Li-ion cell, so the gauge's empty point may be set early.

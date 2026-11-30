@@ -1,0 +1,33 @@
+From d2f9e45f5b4debfcede47b9bf36f24ae1dd578d4 Mon Sep 17 00:00:00 2001
+From: caoanhhao <caoanhhao2@gmail.com>
+Date: Mon, 30 Nov 2026 11:23:16 +0700
+Subject: [PATCH] usb: typec: max77705: 3 A input on Rp 3.0 A, as stock
+
+The 15 W cap gave a 2.97 A target. The charger reads that back as
+2.975 A, set_ilim() never got under it, and every CC update logged
+"cannot set the Rp input limit". Use 3 A, stock's rp_current_rp3,
+which the 25 mA steps hit exactly.
+---
+ drivers/usb/typec/max77705_usbc.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index e0c3b258b..e1e85351d 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -819,7 +819,11 @@ static void max77705_usbc_rp_ilim(struct max77705_usbc *u)
+ 
+ 	switch (max77705_usbc_opmode(u->cc_status0)) {
+ 	case TYPEC_PWR_MODE_3_0A:
+-		ua = min(MAX77705_PD_MAX_MA, MAX77705_PD_MAX_MW / 5) * 1000;
++		/*
++		 * 3 A like stock (rp_current_rp3). 14850 mW / 5 V = 2.97 A
++		 * reads back as 2.975 A, which set_ilim() cannot step under.
++		 */
++		ua = MAX77705_PD_MAX_MA * 1000;
+ 		break;
+ 	case TYPEC_PWR_MODE_1_5A:
+ 		ua = 1500000;
+-- 
+2.56.1
+
