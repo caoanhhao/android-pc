@@ -215,7 +215,10 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
         push(config.wire)
         cache.edit().putString(KEY_WIRE, encode(config.wire)).apply()
         val names = config.workspaceRules.mapNotNull { r -> r.name?.let { r.workspace to it } }.toMap()
-        desktop.handler.post { desktop.applyBar(config.bar, names) }
+        desktop.handler.post {
+            desktop.applyBar(config.bar, names)
+            desktop.applyWallpaper(config.wallpaper)
+        }
         startModules(config)
     }
 

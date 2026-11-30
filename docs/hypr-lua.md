@@ -488,7 +488,8 @@ dispatchers this shell does not have (`hl.dsp.workspace.*` other than `toggle_sp
 | `hl.dsp.input_method("next")`, `"previous"` | `inputmethod next\|previous` | the LANGUAGE_SWITCH key: the input method's next keyboard layout or subtype (E11; fcitx5-remote -t) |
 | `hl.dsp.display("extend")`, `"mirror"`, `"primary"`, `"external"` | `display ...` | external displays on (each its own desktop, or mirroring the default display), off, or alone with the default display powered off (E11; docs/hypr-desktop.md) |
 | `hl.dsp.reload()` | `reload` | `hyprctl reload`: init.lua and its modules again, now |
-| `hl.dsp.wallpaper({ workspace = "all", dir = "/sdcard/Pictures/Wallpapers" })` | `wallpaper random all [dir]` | a random picture of the folder becomes the wallpaper; one wallpaper for every workspace, so `"current"` does the same |
+| `hl.dsp.wallpaper({ workspace = "all", dir = "/sdcard/Pictures/Wallpapers", fit_mode = "contain", color = 0xff000000 })` | `wallpaper random all [dir] [mode] [colour]` | a random picture of the folder (default `wallpaper.dir`) becomes the wallpaper; one wallpaper for every workspace, so `"current"` does the same ("Wallpaper" below) |
+| `hl.dsp.wallpaper({ path = "/sdcard/Pictures/a.jpg", fit_mode = "cover" })` | `wallpaper set <file> [mode] [colour]` | that picture as the wallpaper; `fit_mode` and `color` default to `wallpaper.*` |
 | `hl.dsp.raw(name, arg)` | any of the above | by Hyprland's name: `hl.dsp.raw("movefocus", "l")` |
 | a Lua function | `lua` | runs in the launcher's Lua state |
 
@@ -583,6 +584,58 @@ hl.monitor({ output = "", reserved = { top = 0, bottom = 40 } })
   swipes (app scrolling) and `mods` are errors.
 - `hl.monitor`: only `reserved`/`reserved_area` (a number or `{ top, bottom }`, px) is used,
   space kept free besides the bar; `mode`, `position`, `scale`, ... are Android's and warn.
+
+## Wallpaper
+
+HyprLauncher sets the system and lock wallpaper itself (one for every workspace: HOME shows
+the system wallpaper). The picture is fitted to the display before WallpaperManager gets it,
+as hyprpaper and swaybg do:
+
+```lua
+hl.config({
+  wallpaper = {
+    fit_mode = "cover",        -- cover | contain | fill | center | tile
+    color = 0xff000000,        -- around a contain or center picture, behind a tile
+    path = "/sdcard/Pictures/Wallpapers/lake.jpg",  -- set when init.lua loads with a new path
+    dir = "/sdcard/Pictures/Wallpapers",            -- the folder of wallpaper random
+  },
+})
+hl.bind(mainMod .. " + SHIFT + W", hl.dsp.wallpaper({ workspace = "current" }))
+hl.bind(mainMod .. " + CTRL + W", hl.dsp.wallpaper({ path = "/sdcard/Pictures/logo.png", fit_mode = "center", color = "#1e1e2e" }))
+```
+
+| Option | Type | Default | What |
+|---|---|---|---|
+| `wallpaper.fit_mode` | mode | `cover` | how a picture fills the display (below) |
+| `wallpaper.color` | colour | `0xff000000` | the letterbox of `contain` and `center`, the background of `tile` |
+| `wallpaper.path` | absolute file path | none | a picture set when the configuration loads with a path it did not have before (a reload with the same path keeps a random wallpaper chosen since) |
+| `wallpaper.dir` | absolute folder path, no spaces | `/sdcard/Pictures/Wallpapers` | the folder `wallpaper random` picks from |
+
+| Mode | Also | What |
+|---|---|---|
+| `cover` | `crop`, swaybg's `fill` is this | scaled to cover the display, the overflow cropped evenly (default) |
+| `contain` | `fit` | scaled to fit inside the display, letterboxed in `wallpaper.color` |
+| `fill` | `stretch` | stretched to the display's size (hyprpaper's `fill`; the aspect ratio is lost) |
+| `center` | `centre` | centred at its own size; scaled down to fit when larger than the display |
+| `tile` | | repeated from the top left at its own size; scaled down to fit when larger |
+
+- **Large pictures.** Only the part shown is decoded (BitmapRegionDecoder), at the largest
+  power-of-two reduction that still has the pixels the display needs, then scaled onto a
+  bitmap of exactly the display's size: an 8000 x 6000 photo decodes at 2000 x 1500 for a
+  1080p display, and a 50000 x 500 panorama in `cover` decodes only its middle 889 x 500.
+  WallpaperManager never sees more than the display's size.
+- **EXIF orientation** is applied (a portrait photo from a phone stays upright).
+- **Formats**: JPEG, PNG, WebP, HEIF/AVIF (as Android decodes them); `random` picks files with
+  those extensions.
+- **Refit.** The source picture and its mode are kept: when the display's size or orientation
+  changes, or init.lua changes `wallpaper.fit_mode` or `wallpaper.color`, the same picture is
+  fitted again (a mode or colour given to the dispatcher sticks to that picture). A wallpaper
+  set by anything else (Settings, a gallery app) is left alone.
+- **Dispatcher text** (`hl.dsp.raw("wallpaper", ...)`, `hyprctl dispatch wallpaper ...`):
+  `random [current|all] [folder] [mode] [colour]` (any order after `random`; a folder starts
+  with `/`), `set <file> [mode] [colour]` (the file may hold spaces; trailing mode and colour
+  words come off), or just `<file>`. `hyprctl hyprpaper wallpaper "[monitor],<file>[,<fit_mode>]"`
+  and hyprpaper's older `contain:<file>` / `tile:<file>` work too; the monitor is ignored.
 
 ## The bar
 

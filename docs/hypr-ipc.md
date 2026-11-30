@@ -136,7 +136,7 @@ selects it anywhere a window selector is taken), `class` and `initialClass` the 
 | `plugin` | `error: ...` | no compositor plugins |
 | `switchxkblayout DEVICE N` | `error: ...` | Android switches layouts in order; `next`/`prev` work |
 | `output create wayland` | `error: ...` | no nested Wayland backend |
-| `hyprpaper`, `hyprsunset` and other tools' requests | `hyprpaper` runs the `wallpaper` dispatcher; the others `unknown request` | |
+| `hyprpaper`, `hyprsunset` and other tools' requests | `hyprpaper` runs the `wallpaper` dispatcher (`hyprctl hyprpaper wallpaper "[monitor],<file>[,<fit_mode>]"`, docs/hypr-lua.md "Wallpaper"); the others `unknown request` | |
 | `submap` event | never sent | the shell has no submaps |
 | `togglegroup`, `moveintogroup`, `moveoutofgroup`, `lockgroups`, `ignoregrouplock` | never sent | no window groups |
 | `openlayer`, `closelayer` | never sent | HyprLauncher's panels are app windows the shell does not track as they open |

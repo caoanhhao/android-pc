@@ -389,19 +389,31 @@ hl.dsp = namespace("hl.dsp", {
   end,
   -- hyprctl reload: init.lua again now.
   reload = function() return dsp("reload") end,
-  -- A random picture of a folder (default /sdcard/Pictures/Wallpapers) as the wallpaper:
-  -- { workspace = "current" | "all", dir = "/sdcard/..." }; one wallpaper serves every workspace.
+  -- The wallpaper (docs/hypr-lua.md "Wallpaper"): a random picture of a folder (default
+  -- wallpaper.dir), or one picture: { workspace = "current" | "all", dir = "/sdcard/...",
+  -- path = "/sdcard/...", fit_mode = "cover", color = 0xff000000 }; one wallpaper serves every
+  -- workspace. fit_mode and color default to wallpaper.fit_mode and wallpaper.color.
   wallpaper = function(t)
     if t ~= nil and type(t) ~= "table" then t = { workspace = t } end
-    local scope = tostring(t and t.workspace or "all")
+    t = t or {}
+    local scope = tostring(t.workspace or "all")
     if scope ~= "all" and scope ~= "current" then
       error("hl.dsp.wallpaper: workspace is 'current' or 'all'", 2)
     end
-    local folder = t and t.dir
+    local folder = t.dir
     if folder ~= nil and (type(folder) ~= "string" or folder:find("%s")) then
       error("hl.dsp.wallpaper: dir is a folder path without spaces", 2)
     end
-    return dsp("wallpaper", "random " .. scope .. (folder and " " .. folder or ""))
+    if t.path ~= nil and (type(t.path) ~= "string" or t.path:sub(1, 1) ~= "/") then
+      error("hl.dsp.wallpaper: path is an absolute file path", 2)
+    end
+    local extra = ""
+    if t.fit_mode ~= nil then extra = extra .. " " .. tostring(t.fit_mode) end
+    if t.color ~= nil then
+      extra = extra .. " " .. (mtype(t.color) == "integer" and format("0x%08x", t.color) or tostring(t.color))
+    end
+    if t.path then return dsp("wallpaper", "set " .. t.path .. extra) end
+    return dsp("wallpaper", "random " .. scope .. (folder and " " .. folder or "") .. extra)
   end,
   -- Any dispatcher by its Hyprland name: hl.dsp.raw("movefocus", "l").
   raw = function(name, arg) return dsp(tostring(name), arg) end,

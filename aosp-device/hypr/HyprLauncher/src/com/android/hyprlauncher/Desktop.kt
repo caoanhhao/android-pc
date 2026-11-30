@@ -14,6 +14,7 @@ import android.util.Log
 import android.util.TypedValue
 import android.view.Display
 import com.android.hyprlua.BarConfig
+import com.android.hyprlua.WallpaperConfig
 import com.android.hyprtile.AnimationConfig
 import com.android.hyprtile.Bind
 import com.android.hyprtile.Mod
@@ -94,6 +95,7 @@ class Desktop private constructor(context: Context) {
         bar.show()
         notifier.setTop(bar.reservedTop)
         registerKeyGestures()
+        wallpapers.start()
         lua.start()
     }
 
@@ -165,6 +167,9 @@ class Desktop private constructor(context: Context) {
         }
         bar.configure(cfg, workspaceNames)
     }
+
+    /** init.lua's `wallpaper.*` (Wallpapers). */
+    fun applyWallpaper(cfg: WallpaperConfig) = wallpapers.configure(cfg)
 
     /** The bar's strip changed (height, hidden, shown): it moves the tiles and the messages. */
     fun barReserved() {

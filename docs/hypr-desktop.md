@@ -2329,7 +2329,7 @@ names and arguments are parsed in hyprtile (`HostActions.kt`, host-tested). Lua:
 | (unbound) | | `display mirror` | the default display mirrored to the external ones |
 | `ALT + SHIFT + Q` | `MOD3 + Q` (`hyprctl kill`) | `forcekillactive` | force-stops the focused window's app |
 | `ALT + SHIFT + R` | `MOD3 + R` (`hyprctl reload`) | `reload` | reloads init.lua now |
-| `ALT + SHIFT + W` / `ALT + CTRL + SHIFT + W` | random-wallpaper script | `wallpaper random current` / `all` | a random picture of `/sdcard/Pictures/Wallpapers` as the wallpaper |
+| `ALT + SHIFT + W` / `ALT + CTRL + SHIFT + W` | random-wallpaper script | `wallpaper random current` / `all` | a random picture of `/sdcard/Pictures/Wallpapers` (`wallpaper.dir`) as the wallpaper, fitted by `wallpaper.fit_mode` ("Wallpaper fit modes" below) |
 | `ALT + KP_Enter` / `ALT + CTRL + KP_Enter` | `SUPER + KP_Enter` (kitty, floating kitty) | `exec com.termux` / `exec [float] com.termux` | the terminal, tiled or floating |
 
 The host's MOD3 binds map to `ALT + SHIFT` (as E9 did for translate); the free `SHIFT` +
@@ -2402,6 +2402,56 @@ mirror into `aosp/device/` keeps mtimes, and a build of another session had alre
 APK from an older mirror) and deleting `/data/system/package_cache` in the container
 (Package Manager reuses its parse of an overlay APK while the build fingerprint stays the
 same). A full image has a new fingerprint and needs neither.
+
+### Wallpaper fit modes
+
+The user asked for fit, stretch, and an automatic resize of pictures too large for the
+display. `Wallpapers` (HyprLauncher) now fits the picture itself before
+`WallpaperManager.setBitmap`, as hyprpaper and swaybg do; the options and dispatcher text are
+in docs/hypr-lua.md, "Wallpaper".
+
+- **Modes**: hyprpaper's `fit_mode` names, `cover` (default), `contain`, `fill` (the stretch;
+  `stretch` is an alias), plus swaybg's `center` and `tile`, which never enlarge and shrink a
+  picture larger than the display. The math (`WallpaperFit`, `ExifOrientation`,
+  `WallpaperCommand`) is plain Kotlin in `hyprtile/.../Wallpaper.kt`, host-tested.
+- **Decoding**: the bounds and EXIF orientation first, then only the crop shown, through
+  BitmapRegionDecoder at a power-of-two `inSampleSize` that keeps at least the display's
+  pixels (BitmapFactory with the same sample when the region decoder refuses a format), turned
+  upright, drawn with filtering onto a bitmap of the display's real size over
+  `wallpaper.color`. WallpaperManager never gets more than the display's size, so its own
+  crop is the identity.
+- **Refit**: the source path, the dispatcher's mode and colour (if given), what was fitted
+  (`source|mode|colour|WxH`) and the wallpaper id are kept in device-protected preferences. A
+  DisplayListener (800 ms debounce), every configuration load and a new `wallpaper.fit_mode` /
+  `wallpaper.color` fit the same picture again when that key changes. A different wallpaper id
+  (Settings, another app) drops the source, so a wallpaper set elsewhere stays. Refits are
+  quiet on errors (before unlock the shared storage cannot be read); a `set` shows a notice.
+- **`wallpaper.path`** is set only when the configuration loads with a path it did not have
+  before, so a reload does not undo a random wallpaper chosen since.
+- `hyprctl hyprpaper wallpaper "[monitor],<file>[,<fit_mode>]"` (and `contain:` / `tile:`
+  prefixes) reach the same dispatcher.
+
+#### Checked on Waydroid (2026-11-30)
+
+Test data (`XDG_DATA_HOME=~/.local/share/waydroid-test`), PcSystemUI and HyprLauncher from
+the working tree in the overlay, display 2560x1068, pictures made with PIL: an 8000x6000
+JPEG grid with coloured corners, a 300x120 PNG, and a 3000x4000 portrait stored landscape with
+EXIF orientation 6. Dispatched with `hyprctl dispatch wallpaper set <file> <mode> #203040`.
+Screenshots in `out/hypr-wallpaper/` (`sheet.png`, `sheet2.png`).
+
+| Check | Result |
+|---|---|
+| 8000x6000 in each mode | cover fills (top and bottom cropped), contain and center letterboxed in `#203040` with all four corners, fill an ellipse, tile two 1424x1068 copies; 155-213 ms each (497 ms the first, cold) |
+| 300x120 in each mode | cover, contain and fill fill the screen (its ratio is close to the display's), center a 300x120 box in the middle, tile 300x120 repeats from the top left |
+| EXIF 6 portrait, cover and contain | upright (red corner top left, text readable), contain pillarboxed |
+| `wallpaper random all /sdcard/Pictures/WpTest contain` | a random picture of the folder, `contain` |
+| `hyprctl hyprpaper wallpaper ",<file>,tile"` | set, `tile` |
+| `wallpaper random zoom` | refused, logged with the list of modes |
+| `wm size 1600x1000`, then `wm size reset` | refitted at 1600x1000 (131 ms), then at 2560x1068 |
+| `hl.config({ wallpaper = { fit_mode = "center", color = "#402020" } })` appended to init.lua | after the reload the picture set without a mode is refitted `center` over `#402020`; `hyprctl getoption wallpaper.fit_mode` says `center`, set |
+
+Writing init.lua from the host side of the test data's `media/` did not reach the container
+(FUSE kept the old content), so the line went in with `waydroid shell -- tee -a`.
 
 ## Phase E on the full image (E11)
 
@@ -2656,7 +2706,7 @@ workspace 1 and the workspace shows empty; no repeated transitions.
 | `HyprSystemActions`, `HyprClipboard`, `HyprIpc` | `PcSystemUI/.../hypr/`, `.../wmshell/` | SystemUI | E9's clipboard history, translate, screenshots, lock and user switcher; E12's Hyprland IPC sockets (docs/hypr-ipc.md) |
 | `hyprtile` | `aosp-device/hypr/hyprtile/` (plain Kotlin, 70 host tests) | (library) | dwindle, master, gaps, rules, binds, gestures, colours, beziers, fuzzy matching |
 | `HyprLauncher` | `aosp-device/hypr/HyprLauncher/` (system_ext, privileged, platform key, overrides Launcher3) | its own | HOME, recents provider (`QUICKSTEP_SERVICE`), bar, app launcher, overview, Alt+Tab, notifications and the error strip |
-| `AltTabSwitcher`, `Wallpapers` | `HyprLauncher/src/...` | HyprLauncher | E4's ALT + Tab switcher; E11's random wallpaper (`/sdcard/Pictures/Wallpapers`) |
+| `AltTabSwitcher`, `Wallpapers` | `HyprLauncher/src/...` | HyprLauncher | E4's ALT + Tab switcher; E11's wallpaper (random or one file, fitted to the display: `hyprtile/.../Wallpaper.kt`) |
 | `HyprTop` + `hyprtopd`, `ExactCalculator` | `aosp-device/hypr/HyprTop/`, LineageOS's calculator from source | their own | E8's btop-like monitor (process table from the Rust daemon) and the calculator |
 | `hyprctl` | `aosp-device/hypr/hyprctl/` (Rust, `/system_ext/bin`) | | E12's client for the IPC sockets |
 | `hyprlua` | `aosp-device/hypr/hyprlua/` (Lua 5.4 from `external/lua`, JNI, 25 host tests) | HyprLauncher | `init.lua` with Hyprland 0.57's Lua API subset → the configuration Bundle; hooks, timers, bar modules |

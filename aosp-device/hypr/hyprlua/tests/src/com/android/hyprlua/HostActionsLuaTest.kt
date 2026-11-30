@@ -1,5 +1,6 @@
 package com.android.hyprlua
 
+import com.android.hyprtile.FitMode
 import com.android.hyprtile.androidKeyName
 import com.android.hyprtile.parseBind
 import org.junit.Assert.assertEquals
@@ -86,5 +87,33 @@ class HostActionsLuaTest {
         assertTrue(error("hl.dsp.volume('loud')").contains("hl.dsp.volume"))
         assertTrue(error("hl.dsp.display('left')").contains("extend, mirror, primary, external"))
         assertTrue(error("hl.dsp.wallpaper({ workspace = 3 })").contains("'current' or 'all'"))
+    }
+
+    @Test
+    fun wallpaperModesAndFiles() {
+        val c = load("""
+            hl.config({ wallpaper = { fit_mode = "fit", color = 0xff102030, path = "/sdcard/Pictures/a.jpg" } })
+            hl.bind("ALT + SHIFT + W", hl.dsp.wallpaper({ workspace = "current", fit_mode = "tile" }))
+            hl.bind("ALT + W", hl.dsp.wallpaper({ path = "/sdcard/My Pictures/b.png", fit_mode = "stretch", color = "#ffffff" }))
+            hl.bind("ALT + R", hl.dsp.raw("wallpaper", "random all /sdcard/W center"))
+        """.trimIndent())
+        assertEquals(FitMode.CONTAIN, c.wallpaper.fitMode)
+        assertEquals(0xff102030.toInt(), c.wallpaper.color)
+        assertEquals("/sdcard/Pictures/a.jpg", c.wallpaper.path)
+        assertEquals("/sdcard/Pictures/Wallpapers", c.wallpaper.dir)
+        val b = binds(c)
+        assertEquals("random current tile", b.getValue("SHIFT+ALT+W").arg)
+        assertEquals("set /sdcard/My Pictures/b.png stretch #ffffff", b.getValue("ALT+W").arg)
+        assertEquals(FitMode.COVER, load("").wallpaper.fitMode)
+        assertEquals(null, load("").wallpaper.path)
+    }
+
+    @Test
+    fun badWallpaperOptionsFail() {
+        assertTrue(error("hl.config({ wallpaper = { fit_mode = 'zoom' } })").contains("wallpaper.fit_mode"))
+        assertTrue(error("hl.config({ wallpaper = { color = 'blue' } })").contains("wallpaper.color"))
+        assertTrue(error("hl.config({ wallpaper = { path = 'a.jpg' } })").contains("wallpaper.path"))
+        assertTrue(error("hl.bind('ALT + W', hl.dsp.wallpaper({ fit_mode = 'zoom' }))").contains("zoom"))
+        assertTrue(error("hl.dsp.wallpaper({ path = 'a.jpg' })").contains("absolute"))
     }
 }

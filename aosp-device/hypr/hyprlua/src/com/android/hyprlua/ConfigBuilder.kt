@@ -28,6 +28,8 @@ import com.android.hyprtile.WorkspaceRule
 import com.android.hyprtile.androidKeyName
 import com.android.hyprtile.defaultBinds
 import com.android.hyprtile.parseColor
+import com.android.hyprtile.FitMode
+import com.android.hyprtile.WallpaperCommand
 import com.android.hyprtile.parseKeys
 import com.android.hyprtile.parseLayout
 import com.android.hyprtile.parseMods
@@ -80,12 +82,29 @@ data class BarConfig(
     val autohideDelayMs: Long = 500,
 )
 
+/**
+ * The wallpaper (`wallpaper.*`, HyprLauncher's Wallpapers): how pictures fill the display, the
+ * colour around them, the picture set when the configuration loads with a new one, and the
+ * folder of `wallpaper random`.
+ */
+data class WallpaperConfig(
+    val fitMode: FitMode = FitMode.COVER,
+    val color: Int = 0xFF000000.toInt(),
+    val path: String? = null,
+    val dir: String = DEFAULT_DIR,
+) {
+    companion object {
+        const val DEFAULT_DIR = "/sdcard/Pictures/Wallpapers"
+    }
+}
+
 /** What a configuration produces: the shell's part, the bar's part, and the warnings. */
 data class HyprConfig(
     val wire: WireConfig,
     val bar: BarConfig,
     val workspaceRules: List<WorkspaceRule>,
     val warnings: List<String>,
+    val wallpaper: WallpaperConfig = WallpaperConfig(),
 )
 
 /**
@@ -509,6 +528,12 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
             bar = bar.copy(modules = LinkedHashMap(barModules)),
             workspaceRules = wsRules,
             warnings = warned.toList(),
+            wallpaper = WallpaperConfig(
+                fitMode = FitMode.parse(opt("wallpaper.fit_mode"))!!,
+                color = parseColor(opt("wallpaper.color")),
+                path = opt("wallpaper.path").ifEmpty { null },
+                dir = opt("wallpaper.dir"),
+            ),
         )
     }
 
@@ -635,6 +660,10 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
             "input.follow_mouse_threshold" to "0.0",
             "input.follow_mouse_shrink" to "0",
             "input.float_switch_override_focus" to "1",
+            "wallpaper.fit_mode" to FitMode.COVER.arg,
+            "wallpaper.color" to "0xff000000",
+            "wallpaper.path" to "",
+            "wallpaper.dir" to WallpaperConfig.DEFAULT_DIR,
         )
 
         private fun intIn(range: IntRange): (String, String) -> String = { v, t ->
@@ -723,6 +752,18 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
             "input.follow_mouse_threshold" to floatIn(0f, 10_000f),
             "input.follow_mouse_shrink" to intIn(0..10_000),
             "input.float_switch_override_focus" to intIn(0..2),
+            // The wallpaper (HyprLauncher): hyprpaper's fit_mode, the letterbox colour, a picture.
+            "wallpaper.fit_mode" to { v, _ ->
+                (FitMode.parse(v) ?: throw IllegalArgumentException(
+                    "one of ${FitMode.names.joinToString()}, not '$v'")).arg
+            },
+            "wallpaper.color" to { v, _ -> "0x%08x".format(parseColor(v)) },
+            "wallpaper.path" to { v, _ ->
+                v.trim().also { require(it.isEmpty() || it.startsWith("/")) { "an absolute path (/sdcard/...)" } }
+            },
+            "wallpaper.dir" to { v, _ ->
+                v.trim().also { require(it.startsWith("/") && !it.contains(' ')) { "an absolute folder path without spaces" } }
+            },
         )
 
         /** Why [arg] does not suit [dispatcher], or null when it does. */
@@ -767,6 +808,7 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
                 "togglefloating", "setfloating", "settiled" ->
                     parseWindow(a).exceptionOrNull()?.message
                 "zoom" -> if (parseZoom(a) == null) "zoom takes +D, -D (a change) or F (a factor)" else null
+                "wallpaper" -> runCatching { WallpaperCommand.parse(a) }.exceptionOrNull()?.message
                 else -> null
             }
         }
