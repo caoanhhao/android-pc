@@ -17,22 +17,25 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
 import android.view.WindowManager.LayoutParams.TYPE_SYSTEM_DIALOG
+import android.text.TextUtils
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.window.TaskSnapshotManager
 import com.android.hyprtile.Box
-import com.android.hyprtile.minimizedShelf
+import com.android.hyprtile.overviewAreas
+import com.android.hyprtile.overviewGrid
 import java.util.concurrent.Executors
 import kotlin.math.abs
-import kotlin.math.ceil
 import kotlin.math.min
-import kotlin.math.sqrt
 
 /**
- * The overview (Phase D4), after Hyprland's hyprexpo: every workspace as a scaled-down desktop
- * in a grid, its windows drawn from their task snapshots at their real places. A click on a
- * window focuses it (switching workspace), a click on a workspace switches to it; a window
+ * The overview (Phase D4): the active workspace's windows as cards of their own, none over
+ * another, packed in justified rows over the whole screen below the bar (`overviewGrid`), each
+ * with its app icon and title above its task snapshot; the other workspaces in a strip on top,
+ * each a small desktop with its windows packed the same way. A click on a window focuses it
+ * (switching workspace), a click on a workspace in the strip switches to it; a window
  * swiped (or dragged with the mouse) up and let go far or fast enough flies off and closes, as
  * a card in Android's recents (`closewindow`), less snaps back; 1-9, 0 switch
  * too, arrows move the selection, Enter focuses it, Esc closes. Bound to MOD+` (the `overview`
@@ -47,7 +50,7 @@ class Overview(private val desktop: Desktop) {
         override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
             // The shell's touch gestures (D6) leave the overview's touches alone.
             systemGestureExclusionRects = listOf(Rect(0, 0, r - l, b - t))
-            layoutCells(r - l, b - t)
+            layoutAll(r - l, b - t)
         }
         override fun dispatchKeyEvent(event: KeyEvent): Boolean =
             onKey(event) || super.dispatchKeyEvent(event)
@@ -64,7 +67,9 @@ class Overview(private val desktop: Desktop) {
     val isShown get() = shown
 
     init {
-        grid.setBackgroundColor(Color.parseColor("#D911111B"))
+        // Nearly opaque: the desktop behind the cards only distracts (with blur, it shows
+        // through as colour).
+        grid.setBackgroundColor(Color.parseColor(if (wm.isCrossWindowBlurEnabled) "#CC11111B" else "#F011111B"))
         grid.isFocusable = true
         grid.isFocusableInTouchMode = true
         grid.setOnClickListener { hide() }
@@ -98,6 +103,10 @@ class Overview(private val desktop: Desktop) {
             TYPE_SYSTEM_DIALOG, FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT,
         )
         lp.title = "HyprOverview"
+        if (wm.isCrossWindowBlurEnabled) {
+            lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            lp.blurBehindRadius = desktop.dp(32f)
+        }
         lp.setFitInsetsTypes(0)
         wm.addView(grid, lp)
         desktop.overlay("overview", true)
@@ -132,28 +141,39 @@ class Overview(private val desktop: Desktop) {
         highlight()
     }
 
+    /** The workspaces whose windows fill the grid: the active one and the special one shown. */
+    private fun mainWorkspaces() = listOfNotNull(state.active.coerceAtLeast(1), state.shownSpecialKey)
+
     /**
-     * The active and the occupied workspaces, as the bar shows them (E2), then the special
-     * workspaces with windows or shown (E5; negative keys).
+     * The strip: the other occupied workspaces, as the bar shows them (E2), then the other
+     * special workspaces with windows (E5; negative keys).
      */
-    private fun shownWorkspaces() = state.shown().ifEmpty { listOf(1) } + state.occupiedSpecials().map { it.first }
+    private fun otherWorkspaces() = (state.shown() + state.occupiedSpecials().map { it.first })
+        .filter { it !in mainWorkspaces() }
+
+    /**
+     * A workspace's windows in grid order: by their place on the desktop (left to right, then
+     * top to bottom, so the grid looks like the desktop), minimized ones (Back at an app's root
+     * minimizes it) last.
+     */
+    private fun gridOrder(ws: Int): List<Win> {
+        val (minimized, placed) = state.on(ws).partition { it.minimized }
+        return placed.sortedWith(compareBy({ it.bounds.centerX() }, { it.bounds.centerY() })) + minimized
+    }
 
     private fun rebuild() {
         grid.removeAllViews()
-        val active = state.active.coerceAtLeast(1)
-        val special = state.shownSpecialKey
-        order = state.on(active) + (special?.let { state.on(it) } ?: emptyList()) +
-            state.windows.filter { it.workspace != active && it.workspace != special }
-        for (ws in shownWorkspaces()) {
-            val current = ws == this@Overview.state.active || ws == special
+        val main = mainWorkspaces()
+        order = main.flatMap { state.on(it) } + state.windows.filter { it.workspace !in main }
+        for (ws in otherWorkspaces()) {
             val cell = FrameLayout(ctx)
             cell.background = GradientDrawable().apply {
-                cornerRadius = desktop.dp(10f).toFloat()
+                cornerRadius = desktop.dp(8f).toFloat()
                 setColor(Color.parseColor("#1E1E2E"))
-                setStroke(desktop.dp(2f), if (current) Bar.ACCENT else Color.parseColor("#45475A"))
+                setStroke(desktop.dp(1f), Color.parseColor("#45475A"))
             }
             cell.tag = ws
-            // A card swiped up flies over the other cells.
+            // A thumbnail swiped up flies over the other cells.
             cell.clipChildren = false
             cell.setOnClickListener {
                 hide()
@@ -161,44 +181,98 @@ class Overview(private val desktop: Desktop) {
                 val name = state.specials[ws]
                 if (name != null) desktop.dispatch("togglespecialworkspace", name) else desktop.dispatch("workspace", "$ws")
             }
-            // Back to front, so the front window is drawn last; minimized windows (Back at an
-            // app's root minimizes it) in a row along the bottom, above the others.
-            val (minimized, placed) = state.on(ws).partition { it.minimized }
-            val shelf = minimizedShelf(workArea(), minimized.map { it.bounds.width() to it.bounds.height() })
-                .zip(minimized) { b, w -> w.copy(bounds = Rect(b.left, b.top, b.right, b.bottom)) }
-            for (w in placed.asReversed() + shelf) {
-                val v = ImageView(ctx)
-                v.tag = w
-                v.scaleType = ImageView.ScaleType.FIT_XY
-                v.background = GradientDrawable().apply {
-                    cornerRadius = desktop.dp(4f).toFloat()
-                    setColor(Color.parseColor("#313244"))
-                }
-                v.clipToOutline = true
-                val bmp = snapshots[w.taskId]
-                if (bmp != null) {
-                    v.setImageBitmap(bmp)
-                } else {
-                    v.scaleType = ImageView.ScaleType.CENTER_INSIDE
-                    v.setImageDrawable(desktop.apps.iconOf(w.packageName))
-                }
-                if (w.minimized) v.alpha = 0.7f
-                v.contentDescription = w.title.ifEmpty { desktop.apps.label(w.packageName) }
-                v.tooltipText = v.contentDescription
-                v.setOnClickListener { hide(); desktop.dispatch("focuswindow", "${w.taskId}") }
-                v.setOnTouchListener(CardSwipe(w))
-                cell.addView(v)
-            }
+            for (w in gridOrder(ws)) cell.addView(thumbnail(w).also { it.setOnTouchListener(CardSwipe(w)) })
             val label = TextView(ctx)
             label.text = state.label(ws)
-            label.setTextColor(if (current) Bar.ACCENT else Bar.FG)
-            label.textSize = 14f
-            label.setPadding(desktop.dp(8f), desktop.dp(4f), 0, 0)
-            cell.addView(label, FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
+            label.setTextColor(Bar.FG)
+            label.textSize = 12f
+            label.gravity = Gravity.CENTER_VERTICAL
+            label.setPadding(desktop.dp(8f), 0, desktop.dp(8f), 0)
+            label.tag = LABEL
+            cell.addView(label)
             grid.addView(cell)
         }
+        val windows = main.flatMap { gridOrder(it) }
+        for (w in windows) grid.addView(card(w))
+        if (windows.isEmpty()) {
+            val hint = TextView(ctx)
+            hint.text = "No windows on workspace ${state.label(main.first())}"
+            hint.setTextColor(Color.parseColor("#7F849C"))
+            hint.textSize = 16f
+            hint.gravity = Gravity.CENTER
+            hint.tag = LABEL
+            grid.addView(hint)
+        }
         grid.requestLayout()
+    }
+
+    /** A window's snapshot, or its app icon until the snapshot is there. */
+    private fun thumbnail(w: Win): ImageView {
+        val v = ImageView(ctx)
+        v.tag = w
+        v.background = GradientDrawable().apply {
+            cornerRadius = desktop.dp(6f).toFloat()
+            setColor(Color.parseColor("#313244"))
+        }
+        v.clipToOutline = true
+        val bmp = snapshots[w.taskId]
+        if (bmp != null) {
+            v.scaleType = ImageView.ScaleType.FIT_XY
+            v.setImageBitmap(bmp)
+        } else {
+            v.scaleType = ImageView.ScaleType.CENTER_INSIDE
+            v.setImageDrawable(desktop.apps.iconOf(w.packageName))
+        }
+        if (w.minimized) v.alpha = 0.6f
+        v.contentDescription = w.title.ifEmpty { desktop.apps.label(w.packageName) }
+        v.tooltipText = v.contentDescription
+        v.setOnClickListener { hide(); desktop.dispatch("focuswindow", "${w.taskId}") }
+        return v
+    }
+
+    /**
+     * A window's card in the grid: its app icon and title in a strip of [LABEL_DP] on top,
+     * the snapshot below, both inside the card's own box.
+     */
+    private fun card(w: Win): View {
+        val card = FrameLayout(ctx)
+        card.tag = w
+        card.clipChildren = false
+        val head = LinearLayout(ctx)
+        head.orientation = LinearLayout.HORIZONTAL
+        head.gravity = Gravity.CENTER_VERTICAL
+        val icon = ImageView(ctx)
+        icon.setImageDrawable(desktop.apps.iconOf(w.packageName))
+        val size = desktop.dp(20f)
+        head.addView(icon, LinearLayout.LayoutParams(size, size))
+        val title = TextView(ctx)
+        val app = desktop.apps.label(w.packageName)
+        title.text = when {
+            w.minimized -> "$app (minimized)"
+            w.title.isEmpty() || w.title == app -> app
+            else -> "$app · ${w.title}"
+        }
+        title.setTextColor(Bar.FG)
+        title.textSize = 13f
+        title.isSingleLine = true
+        title.ellipsize = TextUtils.TruncateAt.END
+        head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = desktop.dp(8f)
+        })
+        card.addView(head, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, desktop.dp(LABEL_DP)))
+        // The card takes the touches: a tap focuses, a swipe up closes.
+        val thumb = thumbnail(w)
+        thumb.setOnClickListener(null)
+        thumb.tooltipText = null
+        thumb.isClickable = false
+        thumb.isLongClickable = false
+        card.addView(thumb, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            topMargin = desktop.dp(LABEL_DP)
+        })
+        card.contentDescription = thumb.contentDescription
+        card.setOnClickListener { hide(); desktop.dispatch("focuswindow", "${w.taskId}") }
+        card.setOnTouchListener(CardSwipe(w))
+        return card
     }
 
     /**
@@ -237,7 +311,7 @@ class Overview(private val desktop: Desktop) {
                         val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
                         v.onTouchEvent(cancel)
                         cancel.recycle()
-                        (v.parent as View).translationZ = 1f
+                        (v.parent as View).takeIf { it !== grid }?.translationZ = 1f
                         v.translationZ = 1f
                     }
                     // Down only a little, against a resistance.
@@ -268,10 +342,11 @@ class Overview(private val desktop: Desktop) {
 
         private fun flyOff(v: View) {
             val cell = v.parent as View
-            v.animate().translationY(-(cell.top + v.bottom).toFloat() - desktop.dp(24f)).alpha(0f)
+            val top = if (cell === grid) v.top else cell.top + v.top
+            v.animate().translationY(-(top + v.height).toFloat() - desktop.dp(24f)).alpha(0f)
                 .setDuration(180).withEndAction {
                     v.visibility = View.INVISIBLE
-                    cell.translationZ = 0f
+                    if (cell !== grid) cell.translationZ = 0f
                 }.start()
             Log.i(Desktop.TAG, "overview: swiped away task ${w.taskId}")
             desktop.dispatch("closewindow", "taskid:${w.taskId}")
@@ -279,56 +354,57 @@ class Overview(private val desktop: Desktop) {
 
         private fun snapBack(v: View) {
             val cell = v.parent as View
-            v.animate().translationY(0f).alpha(if (w.minimized) 0.7f else 1f).setDuration(150)
+            v.animate().translationY(0f).alpha(if (w.minimized && v is ImageView) 0.6f else 1f).setDuration(150)
                 .withEndAction {
                     v.translationZ = 0f
-                    cell.translationZ = 0f
+                    if (cell !== grid) cell.translationZ = 0f
                 }.start()
         }
     }
 
-    /** The display without the bar and the system bars, in display coordinates. */
-    private fun workArea(): Box = state.workArea.takeIf { !it.isEmpty }
-        ?.let { Box(it.left, it.top, it.right, it.bottom) }
-        ?: Box(0, 0, desktop.display.mode.physicalWidth, desktop.display.mode.physicalHeight)
-
-    /** Lays the workspaces out in a near-square grid of display-shaped cells. */
-    private fun layoutCells(width: Int, height: Int) {
-        val n = grid.childCount
-        if (n == 0) return
-        val cols = ceil(sqrt(n.toDouble())).toInt().coerceAtMost(4).coerceAtLeast(1)
-        val rows = ceil(n / cols.toDouble()).toInt()
-        val margin = desktop.dp(24f)
-        val top = desktop.bar.reservedTop + margin
-        val dw = desktop.display.mode.physicalWidth.toFloat().coerceAtLeast(1f)
-        val dh = desktop.display.mode.physicalHeight.toFloat().coerceAtLeast(1f)
-        val availW = (width - margin * (cols + 1)) / cols.toFloat()
-        val availH = (height - top - margin * rows) / rows.toFloat()
-        val scale = min(availW / dw, availH / dh)
-        val cw = (dw * scale).toInt()
-        val ch = (dh * scale).toInt()
-        val x0 = (width - cols * cw - (cols - 1) * margin) / 2
-        val y0 = top + ((height - top - margin) - rows * ch - (rows - 1) * margin) / 2
-        for (i in 0 until n) {
-            val cell = grid.getChildAt(i) as FrameLayout
-            val x = x0 + (i % cols) * (cw + margin)
-            val y = y0 + (i / cols) * (ch + margin)
-            cell.measure(
-                View.MeasureSpec.makeMeasureSpec(cw, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(ch, View.MeasureSpec.EXACTLY))
-            cell.layout(x, y, x + cw, y + ch)
-            for (j in 0 until cell.childCount) {
-                val v = cell.getChildAt(j)
-                val w = v.tag as? Win ?: continue
-                val r = Rect(
-                    (w.bounds.left * scale).toInt(), (w.bounds.top * scale).toInt(),
-                    (w.bounds.right * scale).toInt(), (w.bounds.bottom * scale).toInt())
-                v.measure(
-                    View.MeasureSpec.makeMeasureSpec(r.width().coerceAtLeast(1), View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(r.height().coerceAtLeast(1), View.MeasureSpec.EXACTLY))
-                v.layout(r.left, r.top, r.right, r.bottom)
+    /**
+     * Lays the overview out over the whole window below the bar: the strip of the other
+     * workspaces on top, the active workspace's window cards in the rest (`overviewAreas`,
+     * `overviewGrid`, unit-tested in hyprtile).
+     */
+    private fun layoutAll(width: Int, height: Int) {
+        val margin = desktop.dp(16f)
+        val gap = desktop.dp(16f)
+        val area = Box(margin, desktop.bar.reservedTop + margin, width - margin, height - margin)
+        val cells = (0 until grid.childCount).map { grid.getChildAt(it) }
+        val strip = cells.filter { it.tag is Int }
+        val cards = cells.filter { it.tag is Win }
+        val (stripArea, main) = overviewAreas(area, strip.size, gap)
+        val dw = desktop.display.mode.physicalWidth.coerceAtLeast(1)
+        val dh = desktop.display.mode.physicalHeight.coerceAtLeast(1)
+        val small = desktop.dp(STRIP_LABEL_DP)
+        if (stripArea != null) {
+            overviewGrid(stripArea, List(strip.size) { dw to dh }, gap, small).zip(strip) { b, cell ->
+                place(cell, b)
+                layoutStripCell(cell as FrameLayout, b.width, b.height, small)
             }
         }
+        overviewGrid(main, cards.map { (it.tag as Win).bounds.let { r -> r.width() to r.height() } }, gap, desktop.dp(LABEL_DP))
+            .zip(cards) { b, card -> place(card, b) }
+        cells.filter { it.tag == LABEL }.forEach { place(it, main) }
+    }
+
+    /** A workspace of the strip: its name on top, its windows packed in the rest. */
+    private fun layoutStripCell(cell: FrameLayout, width: Int, height: Int, label: Int) {
+        val pad = desktop.dp(4f)
+        val thumbs = (0 until cell.childCount).map { cell.getChildAt(it) }.filter { it.tag is Win }
+        val inner = Box(pad, label, width - pad, height - pad)
+        overviewGrid(inner, thumbs.map { (it.tag as Win).bounds.let { r -> r.width() to r.height() } }, pad)
+            .zip(thumbs) { b, v -> place(v, b) }
+        (0 until cell.childCount).map { cell.getChildAt(it) }.filter { it.tag == LABEL }
+            .forEach { place(it, Box(0, 0, width, label)) }
+    }
+
+    private fun place(v: View, b: Box) {
+        v.measure(
+            View.MeasureSpec.makeMeasureSpec(b.width.coerceAtLeast(1), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(b.height.coerceAtLeast(1), View.MeasureSpec.EXACTLY))
+        v.layout(b.left, b.top, b.left + b.width.coerceAtLeast(1), b.top + b.height.coerceAtLeast(1))
     }
 
     override fun toString() = "Overview(shown=$shown, windows=${order.size})"
@@ -336,22 +412,34 @@ class Overview(private val desktop: Desktop) {
     private companion object {
         /** How far up a card must be dragged to close its window, at least. */
         const val CLOSE_DP = 48f
+        /** The title strip on top of a card, and the workspace name on top of a strip cell. */
+        const val LABEL_DP = 32f
+        const val STRIP_LABEL_DP = 20f
+        /** The tag of the views that are text, not windows or workspaces. */
+        const val LABEL = "label"
     }
 
+    /** Rings the selected window: the snapshot of its card, or its thumbnail in the strip. */
     private fun highlight() {
-        val sel = order.getOrNull(selected)
+        val sel = order.getOrNull(selected)?.taskId
+        fun ring(v: View, on: Boolean) {
+            v.foreground = if (on) {
+                GradientDrawable().apply {
+                    cornerRadius = desktop.dp(6f).toFloat()
+                    setStroke(desktop.dp(3f), Bar.ACCENT)
+                }
+            } else {
+                null
+            }
+        }
         for (i in 0 until grid.childCount) {
-            val cell = grid.getChildAt(i) as FrameLayout
-            for (j in 0 until cell.childCount) {
-                val v = cell.getChildAt(j)
-                val w = v.tag as? Win ?: continue
-                v.foreground = if (w.taskId == sel?.taskId) {
-                    GradientDrawable().apply {
-                        cornerRadius = desktop.dp(4f).toFloat()
-                        setStroke(desktop.dp(3f), Bar.ACCENT)
-                    }
-                } else {
-                    null
+            val child = grid.getChildAt(i)
+            val w = child.tag
+            when {
+                w is Win -> (child as ViewGroup).getChildAt(1)?.let { ring(it, w.taskId == sel) }
+                child.tag is Int -> for (j in 0 until (child as ViewGroup).childCount) {
+                    val v = child.getChildAt(j)
+                    (v.tag as? Win)?.let { ring(v, it.taskId == sel) }
                 }
             }
         }

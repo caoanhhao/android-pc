@@ -890,12 +890,14 @@ all-apps key.
 
 ### Overview
 
-After hyprexpo: a full-screen panel with every workspace as a display-shaped cell in a grid (up
-to 3 columns), each window drawn at its real place from its task snapshot
+A full-screen panel below the bar: the active workspace's windows as cards of their own in a
+grid that uses the whole screen, the other workspaces in a strip on top (see "Overview grid"
+below; until 2026-11-30 it was hyprexpo's grid of display-shaped workspace cells with the
+windows at their real places). Windows are drawn from their task snapshots
 (`TaskSnapshotManager.takeTaskSnapshot` for visible windows, the cached one for others, the app
 icon when there is none; `READ_FRAME_BUFFER` comes with the recents role). Click a window: focus
-it (switching workspace); click a cell: that workspace; 1-9 switch; arrows/Tab move the
-selection, Enter focuses it, Esc or `` ` `` closes. Bound to `$mod GRAVE`, META+Tab and the
+it (switching workspace); click a workspace in the strip: that workspace; 1-9 switch;
+arrows/Tab move the selection, Enter focuses it, Esc or `` ` `` closes. Bound to `$mod GRAVE`, META+Tab and the
 recents key (`onOverviewToggle`). Alt+Tab opens it on the next window (the active workspace's
 windows front to back, then the others), Tab steps on, releasing Alt focuses the selection.
 
@@ -1244,6 +1246,55 @@ from a swipe up, and a swipe up on an app in it to close the app.
 - **Checked** by the user (2026-11-30): the bottom swipe and swipe-to-close behave as asked.
   Host tests: hyprtile 181 (`TouchTest.bottomEdgeFlickPauseOrSlowRelease` new), hyprlua 65.
   `touchinject` got `swipehold X Y X2 Y2 MS HOLD` (drag, hold still, lift) for this gesture.
+
+### Overview grid
+
+The user (2026-11-30) found the overview opened by the bottom swipe hard to read: the windows
+of the workspace covered each other, and the space went unused. The old overview drew each
+workspace as one display-shaped cell with its windows at their real places, so a floating
+window hid the tiles under it and minimized ones sat in a shelf over them; with several
+workspaces each cell got a fraction of the screen, and the dark panel let the desktop show
+through. Now (`Overview.kt`, layout math in hyprtile `Overview.kt`):
+
+- **Every window gets a card, none over another.** The active workspace's windows (and the
+  shown special workspace's) are packed in justified rows, as GNOME's and Hyprland's overviews
+  do: the windows split in order into consecutive rows, a row's cards share one height and keep
+  their window's shape (width/height clamped to 0.4-3), a row fills the width at most, and of
+  all row counts the one with the largest total thumbnail area wins (`overviewGrid`). Rows are
+  balanced by an exact linear partition (smallest largest row width), and when the rows are
+  too tall, the tallest are cut to one common height, so a short last row never gets larger
+  than the full ones and the result matches or beats every plain rows x columns grid.
+- **The whole screen.** The grid fills the window below the bar minus a 16 dp margin, 16 dp
+  between cards. On 2538x1058 one window fills the height, two sit side by side, five take
+  two rows; the thumbnails cover 45-75 % of the screen (unit-tested bounds).
+- **Labels in the card's own space.** Each card is a 32 dp strip with the app icon and
+  "App · title" (or "App (minimized)") on top of the snapshot, inside the card's box, never
+  over another card. Minimized windows are ordinary cards, dimmed, after the others.
+- **Order follows the desktop.** Cards are sorted by window centre, left to right then top to
+  bottom, so the grid looks like the desktop it came from. The selection order (Tab, arrows,
+  Alt+Tab) stays front to back.
+- **Other workspaces in a strip on top**, a fifth of the height (`overviewAreas`), only when
+  there are any: each a small display-shaped cell with its name and its windows packed by the
+  same function (no labels). A click on a window there focuses it, on the cell switches to
+  the workspace; a swipe up closes the window as in the grid. An empty active workspace shows
+  "No windows on workspace N".
+- **Background.** Nearly opaque (`#F011111B`), or 80 % with a 32 dp blur behind when the
+  device supports cross-window blur, so the desktop does not compete with the cards.
+- Unchanged: tap = focus, swipe a card up = close (snaps back below half its height), the
+  gesture exclusion rect over the whole panel, the keys.
+
+Unit tests (`OverviewTest`): 1, 2, 3, 5, 8 and 12 windows of mixed shapes on 2538x1058 below
+the bar and on the turned display: inside the area, a gap apart, row by row in order, shape
+kept, a minimum screen share, at least as large as the best plain grid for equal windows,
+clamped odd shapes, and the strip split.
+
+Checked on Waydroid (test data, 2026-11-30): six windows on workspace 1 (Settings, Calendar,
+microG and Clock tiled, Calculator floating over them, Contacts floating) became six cards in
+two rows, none covered; with Contacts and Clock moved to workspaces 2 and 3 the strip shows
+both on top and the four remaining cards take one row; a swipe up on the Calculator card
+closed it and the three others grew; a tap on Settings focused it, a tap on the strip's
+workspace 3 switched there. Screenshots `out/hypr-overview/` (`before-6.png`, `after-6.png`,
+`after-strip.png`, `after-swipe-close.png`).
 
 ## Waydroid and wrap-up (D7)
 
