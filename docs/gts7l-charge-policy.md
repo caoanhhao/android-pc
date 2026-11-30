@@ -277,3 +277,20 @@ Not checked on the tablet:
   logged.
 - Off-mode charging.
 - A real 45 °C battery: the overrides stand in for it.
+
+**The setting, on the tablet** (2026-12-01, build `eng.caoanh.20261201.0215` flashed with
+`tools/gts7l-android-flash.sh --keep-data`, plugged in at 96-97 %). Each change was a tap in
+Settings > Desktop > Battery (HyprSettings runs as `platform_app`); the state was read 1-2 s
+later:
+
+| Action | `persist.sys.charge_policy.limit` | `vendor.charge_policy.state` | `charge_behaviour` | `dumpsys battery` |
+|---|---|---|---|---|
+| Page opened | unset (not written) | holding/normal/hold/95 | inhibit-charge | status 5 (FULL) |
+| Protect battery off | `off` | charging/normal/charge/off | auto | status 2, battery +822 mA, 96 → 97 % |
+| Protect battery on | `95` | holding/normal/hold/95 | inhibit-charge | status 5 |
+| Maximum charge 85 % | `85` | holding/normal/hold/85 | inhibit-charge | status 5, 0 mA |
+| Off, then on again | `off`, then `85` (remembered) | .../off, then holding/.../85 | | |
+| Debug level 81 / 80 / 85 | `85` | holding / charging / holding | inhibit / auto / inhibit | |
+
+No SELinux denial for the properties (`property_service`, `charge_limit_prop`,
+`vendor_charge_policy_prop`). The limit was set back to 95 % afterwards.
