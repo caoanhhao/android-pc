@@ -1,0 +1,48 @@
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/ShellTaskOrganizer.java b/libs/WindowManager/Shell/src/com/android/wm/shell/ShellTaskOrganizer.java
+index d334ebebd..f03f7f309 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/ShellTaskOrganizer.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/ShellTaskOrganizer.java
+@@ -307,6 +307,18 @@ public class ShellTaskOrganizer extends TaskOrganizer {
+     private final CopyOnWriteArrayList<FocusListener> mFocusListeners =
+             new CopyOnWriteArrayList<>();
+ 
++    /**
++     * Sees a back on a task's root activity before the task's listener; returns {@code true}
++     * when it handled it (the listener then does not see it).
++     */
++    public interface BackOnTaskRootInterceptor {
++        boolean onBackOnTaskRoot(RunningTaskInfo taskInfo, boolean isFromBackPress,
++                boolean isOptInOnBackInvoked);
++    }
++
++    @Nullable
++    private BackOnTaskRootInterceptor mBackOnTaskRootInterceptor;
++
+     // Listeners that should be notified when a task is vanished.
+     private final CopyOnWriteArrayList<TaskVanishedListener> mTaskVanishedListeners =
+             new CopyOnWriteArrayList<>();
+@@ -564,6 +576,13 @@ public class ShellTaskOrganizer extends TaskOrganizer {
+         mStartingWindow = startingWindow;
+     }
+ 
++    /** Sets the {@link BackOnTaskRootInterceptor}, or clears it with {@code null}. */
++    public void setBackOnTaskRootInterceptor(@Nullable BackOnTaskRootInterceptor interceptor) {
++        synchronized (mLock) {
++            mBackOnTaskRootInterceptor = interceptor;
++        }
++    }
++
+     /**
+      * Adds a listener for a specific task id.  This only applies if
+      */
+@@ -1129,6 +1148,10 @@ public class ShellTaskOrganizer extends TaskOrganizer {
+                     + "isFromBackPress=%b isOptInOnBackInvoked=%b hasOpaqueSibling=%b",
+                     taskInfo.taskId, isFromBackPress, isOptInOnBackInvoked,
+                     hasOpaqueSibling);
++            if (mBackOnTaskRootInterceptor != null && mBackOnTaskRootInterceptor.onBackOnTaskRoot(
++                    taskInfo, isFromBackPress, isOptInOnBackInvoked)) {
++                return;
++            }
+             final TaskListener listener = getTaskListener(taskInfo);
+             if (listener != null) {
+                 listener.onBackOnTaskRoot(taskInfo, isFromBackPress,

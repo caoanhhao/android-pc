@@ -2574,11 +2574,28 @@ so Back at their new tab page does nothing and the window stays, as Settings doe
 `setAlwaysOnTop` transitions repeated after it (25 transitions in total, all from launches).
 Where Winds Meet (1.16.8) opts in too: Back at its title screen does nothing, the window
 stays tiled and focused, no transition follows.
-Fullscreen (`SUPER + F`) it quits on Back instead: the task leaves the desk, Back reaches the
-game, and it finishes its own activity (`wm_finish_activity ... app-request`); its process
-exits and the task is removed. A closed app is not a window, so ALT + Tab and the overview
-rightly leave it out; to put a game away without quitting it, move it to another workspace
-or a special one instead of pressing Back.
+Fullscreen (`SUPER + F`) it quit on Back instead: out of its desk the task is a root task of
+its own that nothing intercepts, so WindowManager's default asked the activity to finish
+(`wm_finish_activity ... app-request`); its process exited and ALT + Tab had nothing to show.
+
+**Back always minimizes (2026-11-30).** Hyprland keeps a window until it is closed, so Back
+at an app's root now minimizes the window for every app, opt-in or not:
+
+- `tools/patches/aosp17-shell-back-root-interceptor.patch` gives `ShellTaskOrganizer` a
+  `BackOnTaskRootInterceptor` that sees `onBackOnTaskRoot` before the task's listener.
+- `HyprTileController` sets it; hyprtile's `backAtRoot` (host tests in `BackAtRootTest`)
+  decides: a desk window of an app that opts in is minimized (`minimizeTask`), the others
+  stay with Shell (it minimizes them); a window `fullscreen 0` took out of its desk
+  intercepts Back on its root (`setInterceptBackPressedOnTaskRoot` when it goes fullscreen),
+  goes back to its workspace (`moveTaskToDesk`) and is minimized there once it arrived.
+  A fullscreen task that is no longer ours drops the intercept and gets Android's Back.
+- An app's own `moveTaskToBack` and tiling off keep Shell's and Android's behaviour.
+
+Checked on the gts7l tablet (build of 2026-11-30 10:17, user data), Where Winds Meet: Back at
+its title screen tiled: `back on root of task 399: minimize`, `hyprctl clients` shows it
+`hidden: 1` on workspace 1, `focuswindow` brings it back; `fullscreen 0` then Back:
+`minimize on workspace 1`, the process lives (same pid), the window is `hidden: 1` on
+workspace 1 and the workspace shows empty; no repeated transitions.
 
 ## As built
 

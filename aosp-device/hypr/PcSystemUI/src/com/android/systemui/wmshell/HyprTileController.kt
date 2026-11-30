@@ -39,7 +39,9 @@ import android.window.TransitionInfo.FLAG_IS_DISPLAY
 import android.window.TransitionInfo.FLAG_IS_WALLPAPER
 import android.window.TransitionRequestInfo
 import android.window.WindowContainerTransaction
+import com.android.hyprtile.BackAtRoot
 import com.android.hyprtile.Box
+import com.android.hyprtile.backAtRoot
 import com.android.hyprtile.Direction
 import com.android.hyprtile.DwindleLayout
 import com.android.hyprtile.FollowMouse
@@ -76,6 +78,7 @@ import com.android.wm.shell.common.DisplayImeController
 import com.android.wm.shell.common.ShellExecutor
 import com.android.wm.shell.desktopmode.DesktopModeEventLogger.Companion.EnterReason
 import com.android.wm.shell.desktopmode.DesktopModeEventLogger.Companion.ExitReason
+import com.android.wm.shell.desktopmode.DesktopModeEventLogger.Companion.MinimizeReason
 import com.android.wm.shell.desktopmode.DesktopModeEventLogger.Companion.UnminimizeReason
 import com.android.wm.shell.desktopmode.DesktopMixedTransitionHandler
 import com.android.wm.shell.desktopmode.DesktopModeKeyGestureHandler
@@ -181,6 +184,8 @@ class HyprTileController(
      * parks such a window back on its workspace instead of leaving it behind every desk.
      */
     private val fullscreenFrom = HashMap<Int, FullscreenOrigin>()
+    /** Fullscreen windows Back at their root sent back to their workspace, to minimize there. */
+    private val minimizeOnReturn = HashSet<Int>()
     /** The desk last seen active on each display, for windows that open with none active. */
     private val lastActiveDesk = HashMap<Int, Int>()
     /** Tasks opened since the last sync: window rules with a workspace apply to them once. */
@@ -317,6 +322,9 @@ class HyprTileController(
                 if (isShowing) imeShown += displayId else imeShown -= displayId
             }
         })
+        taskOrganizer.setBackOnTaskRootInterceptor { task, fromBack, optIn ->
+            onBackOnTaskRoot(task, fromBack, optIn)
+        }
         // Window titles change without a transition; the bar shows the focused one.
         taskOrganizer.addTaskInfoChangedListener(object : ShellTaskOrganizer.TaskInfoChangedListener {
             override fun onTaskInfoChanged(taskInfo: RunningTaskInfo) {
@@ -810,6 +818,7 @@ class HyprTileController(
         val configChanged = updateConfig()
         val repo = repository
         pendingBounds.clear()
+        minimizeReturned()
         // A tiled window Shell took into fullscreen (`fullscreen 0`, its caption, exit desktop)
         // comes back to its desk with Shell's own initial bounds (portrait-shaped for an app
         // that declares portrait). Its desk is inactive meanwhile and not synced, so its tile
@@ -2074,6 +2083,69 @@ class HyprTileController(
         )
     }
 
+    /**
+     * Back on a task's root activity (WindowManager asks the organizer of a root task that
+     * intercepts it, instead of moving the task back or finishing the activity). Hyprland keeps
+     * a window until it is closed, so Back at an app's root always minimizes the window, like
+     * Shell does for apps that do not opt in to `OnBackInvokedCallback`: also for the ones that
+     * do (Chrome, Where Winds Meet: nothing happened), and for windows `fullscreen 0` took out of
+     * their desk (WindowManager's default asked the activity to finish: Where Winds Meet quit).
+     * Returns true when handled here.
+     */
+    private fun onBackOnTaskRoot(task: RunningTaskInfo, fromBack: Boolean, optIn: Boolean): Boolean {
+        val controller = desktopTasksController.orElse(null) ?: return false
+        val inDesk = userRepositories.isPresent && repository.getDeskIdForTask(task.taskId) != null
+        val action = backAtRoot(enabled, fromBack, inDesk, optIn, task.taskId in fullscreenFrom)
+        when (action) {
+            BackAtRoot.SHELL -> return false
+            BackAtRoot.ANDROID -> {
+                // Left fullscreen some other way: WindowManager's own Back from now on.
+                if (!inDesk) mainExecutor.execute { setInterceptBack(task, false) }
+                return false
+            }
+            BackAtRoot.MINIMIZE -> {
+                Log.d(TAG, "back on root of task ${task.taskId}: minimize")
+                mainExecutor.execute { controller.minimizeTask(task, MinimizeReason.KEY_GESTURE) }
+            }
+            BackAtRoot.MINIMIZE_ON_WORKSPACE -> {
+                val origin = fullscreenFrom.remove(task.taskId) ?: return false
+                Log.d(TAG, "back on root of fullscreen task ${task.taskId}: minimize on workspace ${origin.workspace}")
+                minimizeOnReturn += task.taskId
+                mainExecutor.execute {
+                    withWorkspaceDesk(origin.displayId, origin.workspace) { desk ->
+                        controller.moveTaskToDesk(task.taskId, desk, repository.userId,
+                            transitionSource = DesktopModeTransitionSource.KEYBOARD_SHORTCUT)
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    /** Minimizes the windows [onBackOnTaskRoot] sent back to their desk once they are there. */
+    private fun minimizeReturned() {
+        if (minimizeOnReturn.isEmpty()) return
+        val controller = desktopTasksController.orElse(null) ?: return
+        val it = minimizeOnReturn.iterator()
+        while (it.hasNext()) {
+            val id = it.next()
+            val task = taskOrganizer.getRunningTaskInfo(id)
+            if (task == null) { it.remove(); continue }
+            if (repository.getDeskIdForTask(id) == null || task.windowingMode == WINDOWING_MODE_FULLSCREEN) continue
+            it.remove()
+            if (!repository.isMinimizedTask(id)) controller.minimizeTask(task, MinimizeReason.KEY_GESTURE)
+        }
+    }
+
+    /**
+     * A fullscreen task is a root task of its own: WindowManager hands Back on its root
+     * activity to [onBackOnTaskRoot] only while it intercepts it (desks intercept for theirs).
+     */
+    private fun setInterceptBack(task: RunningTaskInfo, intercept: Boolean) {
+        taskOrganizer.applyTransaction(
+            WindowContainerTransaction().setInterceptBackPressedOnTaskRoot(task.token, intercept))
+    }
+
     /** Moves desk task [taskId] into Shell's fullscreen, remembering its workspace. */
     private fun enterFullscreen(taskId: Int) {
         val controller = desktopTasksController.orElse(null) ?: return
@@ -2081,6 +2153,7 @@ class HyprTileController(
         val desk = repository.getDeskIdForTask(taskId) ?: return
         val n = workspaces(task.displayId).numberOf(desk) ?: return
         fullscreenFrom[taskId] = FullscreenOrigin(task.displayId, n, floatingBounds(task))
+        setInterceptBack(task, true)
         Log.d(TAG, "fullscreen task $taskId from workspace $n")
         controller.moveToFullscreen(taskId, DesktopModeTransitionSource.KEYBOARD_SHORTCUT)
     }
@@ -2125,6 +2198,7 @@ class HyprTileController(
             exitReason = ExitReason.FULLSCREEN_LAUNCH,
         )
         fullscreenFrom[task.taskId] = origin
+        wct.setInterceptBackPressedOnTaskRoot(task.token, true)
         Log.d(TAG, "fullscreen task ${task.taskId} back on workspace ${origin.workspace}, leave desk $from")
         val transition = transitions.startTransition(TRANSIT_CHANGE, wct, null)
         moved?.invoke(transition)
