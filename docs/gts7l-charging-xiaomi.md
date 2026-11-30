@@ -77,12 +77,23 @@ Seen along the way:
 - Processes that adb root starts with `setsid nohup` (the logger, busy loops) died within a
   minute or two this time, so sample from the host instead.
 
+## PC port and power-off (kernel #65, 18:51-18:55, with the charge-policy vendor already installed)
+
+- **PC USB port:** `usb_type` [C] (no PD), Rp 3.0 A, `voltage_now`/`voltage_max` 5 V,
+  `current_max` and `input_current_limit` 3 A. SystemUI computes 15 W. adb over USB works. At 99 %
+  the charge policy holds (`charge_behaviour` inhibit-charge, "Charged"), so no charging current
+  shows. The battery drains -0.47 to -0.59 A with the screen on, because this port cannot carry
+  the load (docs/gts7l.md §31: AICL settles near 1.8 A at 5 V). The Rp path (patches 0316/0318)
+  is unchanged by 0330.
+- **Power-off while plugged in:** `adb reboot -p` with the PC cable in, and the tablet came back
+  into normal Android (`sys.boot.reason` shutdown,shell, `boot_completed` 1, up 1 min). There is
+  no off-mode (LPM) charger mode in this build. VBUS powers the tablet on, as docs/gts7l.md §31
+  also saw, and charging then runs under Android. The kernel command line carries no boot mode
+  from ABL, so Android's `charger` never starts. This predates 0330. It is a follow-up: pass or
+  detect `androidboot.mode=charger`.
+
 ## Not verified here
 
-- **PC USB charging and off-mode charging with #65.** Both need someone at the tablet: replug it
-  into the PC, and power it off on the charger. Patch 0330 changes only the PD power cap and adds
-  a read-only property. The Rp/BC1.2 paths (patches 0316/0318) and the charger driver are the
-  same as in #64.
 - **The 3.15 A constant-current phase with 27 W input under load:** it needs a battery below
   about 60 %.
 - **The Hypr desktop bar shows no battery or charging icon.** Only the lock screen
