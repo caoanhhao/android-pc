@@ -180,6 +180,14 @@ PRODUCT_COPY_FILES += \
     $(GTS7L_DEVICE_DIR)/firmware/init.gts7l.firmware.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.gts7l.firmware.rc \
     $(GTS7L_DEVICE_DIR)/init.gts7l.usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.gts7l.usb.rc
 
+# Off-mode charging: the bootloader passes androidboot.mode=charger when a cable powers the
+# tablet on (kernel patch 0331 keeps it under CMDLINE_FORCE); init then starts class charger,
+# AOSP's charging animation in charger/ (docs/gts7l-offmode-charging.md).
+PRODUCT_PACKAGES += android.hardware.health-charger.gts7l
+# minui (the charger's drawing) defaults to RGB565 without this, while its gr_clear() writes
+# 32-bit pixels: the first frame wrote past the dumb buffer and the charger crashed.
+PRODUCT_VENDOR_PROPERTIES += ro.minui.pixel_format=RGBX_8888
+
 # Reachable without the screen (docs/gts7l.md §15): usbroute switches the MAX77705's USB data
 # lines to the SoC, init.gts7l.usb.rc sets up the adb gadget (FunctionFS + an NCM function on
 # 172.16.42.1), adbd needs no key confirmation and also listens on TCP 5555.

@@ -360,3 +360,8 @@ CONFIG_QCOMTEE=y
 # The bootloader runs qcom.tz.uefisecapp here too; with qseecom enabled its client would
 # install efivars ops on Android, untested: leave it out.
 # CONFIG_QCOM_QSEECOM_UEFISECAPP is not set
+# Off-mode charging (docs/gts7l-offmode-charging.md): the fuel gauge's temperature channel is
+# the PM8150L ADC; built in so the battery exists in charger mode too, where init's `on fs`
+# (the modprobe of modules.load) never runs.
+CONFIG_QCOM_VADC_COMMON=y
+CONFIG_QCOM_SPMI_ADC5=y

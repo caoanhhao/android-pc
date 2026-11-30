@@ -1,0 +1,12 @@
+# Off-mode charging (androidboot.mode=charger): init runs `on charger`, which starts class
+# charger only. Same service definition as AOSP's vendor.charger.
+service vendor.charger /vendor/bin/hw/android.hardware.health-charger.gts7l
+    class charger
+    seclabel u:r:charger_vendor:s0
+    user system
+    group system wakelock input graphics
+    capabilities SYS_BOOT
+    file /dev/kmsg w
+    file /sys/fs/pstore/console-ramoops-0 r
+    file /sys/fs/pstore/console-ramoops r
+    file /proc/last_kmsg r

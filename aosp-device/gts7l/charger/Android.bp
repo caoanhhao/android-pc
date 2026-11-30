@@ -1,0 +1,21 @@
+package {
+    default_visibility: ["//visibility:private"],
+}
+
+// Off-mode charging: the bootloader boots with androidboot.mode=charger when a cable powers
+// the tablet on, init then starts only class charger, and this binary shows AOSP's charging
+// animation, keeps the IHealth service up for it and boots Android on a long Power press.
+// It is AOSP's default health service (hardware/interfaces/health/aidl/default) started only
+// with --charger: in normal mode the Rust android.hardware.health-service.pc serves IHealth,
+// so this module has no VINTF fragment and no class hal service.
+cc_binary {
+    name: "android.hardware.health-charger.gts7l",
+    vendor: true,
+    relative_install_path: "hw",
+    defaults: ["libhealth_aidl_impl_user"],
+    static_libs: ["libhealth_aidl_impl"],
+    srcs: ["main.cpp"],
+    init_rc: ["android.hardware.health-charger.gts7l.rc"],
+    required: ["charger_res_images_vendor"],
+    visibility: ["//visibility:public"],
+}
