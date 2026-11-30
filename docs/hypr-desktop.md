@@ -2574,6 +2574,11 @@ so Back at their new tab page does nothing and the window stays, as Settings doe
 `setAlwaysOnTop` transitions repeated after it (25 transitions in total, all from launches).
 Where Winds Meet (1.16.8) opts in too: Back at its title screen does nothing, the window
 stays tiled and focused, no transition follows.
+Fullscreen (`SUPER + F`) it quits on Back instead: the task leaves the desk, Back reaches the
+game, and it finishes its own activity (`wm_finish_activity ... app-request`); its process
+exits and the task is removed. A closed app is not a window, so ALT + Tab and the overview
+rightly leave it out; to put a game away without quitting it, move it to another workspace
+or a special one instead of pressing Back.
 
 ## As built
 
