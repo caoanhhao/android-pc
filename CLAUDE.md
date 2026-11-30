@@ -1,64 +1,54 @@
 # android-pc
 
-See `PLAN.md` for the overall plan (AOSP 17 on a real x86_64 PC with Rust HALs; the
-earlier Rust kernel lives on the `aosp-16` branch).
+Plan: `PLAN.md` (AOSP 17 on a real x86_64 PC, Rust HALs).
 
-## Build rules (the machine hangs otherwise)
+## Builds (the machine hangs otherwise)
 
-- Builds run **one at a time**, never in parallel across sessions. Before starting
-  one, check nothing else is building (`pgrep -af 'soong_ui|ninja|cargo|rustc|gradle'`).
-- Every heavy build goes through `tools/limited-build.sh <cmd>`: it pins the build to the
-  **8 E-cores (CPUs 8-15)** with `taskset`, caps it at **20 GB RAM**, nice 10, low I/O
-  weight, and stops when `/` has under **10 GB** free. Pass `-j8` (or less) to
-  ninja/make/m; never `-j` with no number. Do not move builds onto the P-cores (0-7):
-  the i7-13700K is degraded and P-core load froze the host and oopsed its kernel
-  (docs/aosp-build.md, "Flaky host"). systemd's `AllowedCPUs` does nothing here (no
-  cpuset controller for the user), so always pin with `taskset`.
-- AOSP builds lower Soong's memory: `SOONG_GOMEMLIMIT=14GiB SOONG_INCREMENTAL_ANALYSIS=false`
-  (the defaults in `tools/aosp17-build.sh`; set them yourself for a bare `m`). With 18GiB
-  and incremental analysis the Soong analysis gets OOM-killed under the 20 GB cap.
-- Split builds into the smallest targets possible (e.g. AOSP: individual modules
-  or one image at a time — `m -j12 <module>`, then `systemimage`, `vendorimage`,
-  ... — not a full `m`), checking free disk between steps.
+- Merge `main` before building.
+- **One build at a time** across all sessions. First check:
+  `pgrep -af 'soong_ui|ninja|cargo|rustc|gradle'`.
+- Heavy builds go through `tools/limited-build.sh <cmd>`: `taskset` to E-cores 8-15,
+  20 GB RAM cap, nice 10, low I/O, stops below 10 GB free on `/`. Use `-j8` or less,
+  never a bare `-j`. Never use P-cores 0-7 (degraded i7-13700K froze/oopsed the host,
+  docs/aosp-build.md "Flaky host"). `AllowedCPUs` does nothing here; use `taskset`.
+- AOSP: `SOONG_GOMEMLIMIT=14GiB SOONG_INCREMENTAL_ANALYSIS=false` (defaults in
+  `tools/aosp17-build.sh`; set them for a bare `m`), else Soong is OOM-killed.
+- Build the smallest targets (one module or image at a time: `m <module>`, then
+  `systemimage`, `vendorimage`, ...; no full `m`); check free disk between steps.
 
-## VM rule (Cuttlefish/QEMU hang the machine)
+## VMs (Cuttlefish/QEMU hang the machine)
 
-- **Only one VM at a time** on this host — one Cuttlefish instance *or* one QEMU,
-  across all sessions. A session that needs a VM while another one runs **waits**
-  for it to stop; never start a second one, never stop another session's VM.
-- Start VMs only through `tools/run-qemu-aosp17-usb.sh`; it sources
-  `tools/vm-wait.sh`, which takes a lock and waits until no
-  `qemu-system`/`crosvm`/`run_cvd` process is left. A new launcher must source it too.
-- VMs run pinned to E-cores 12-15 with a memory cap (the launcher does it; keep it in
-  any new launcher). Use at most 8 vCPUs and 4 GB guest RAM. More than 4 vCPUs need all
-  8 E-cores (`CPUS=8 VM_CPUS=8-15`), so no build may run at the same time.
-- Stop your VM as soon as the test is done (quit QEMU), so the next session can go.
+- **One VM at a time** (Cuttlefish *or* QEMU) across all sessions. If one runs, wait;
+  never start a second, never stop another session's VM.
+- Start VMs only via `tools/run-qemu-aosp17-usb.sh`; it sources `tools/vm-wait.sh`
+  (lock + wait for no `qemu-system`/`crosvm`/`run_cvd`). New launchers must source it too
+  and keep the E-core 12-15 pinning and memory cap.
+- Max 8 vCPUs, 4 GB guest RAM. Over 4 vCPUs needs `CPUS=8 VM_CPUS=8-15`, so no build
+  at the same time.
+- Quit the VM as soon as the test is done.
 
-## Waydroid rule (an AOSP 17 container froze the host)
+## Waydroid (an AOSP 17 container shut down the host)
 
-- **Never start Waydroid** (`waydroid session start`, `show-full-ui`, the container
-  service, `waydroid init`) unless the user explicitly allows it for that run.
-  `waydroid-container.service` stays disabled.
-- Why: our AOSP 17 image failed early in the container, rebooted, and init's shutdown
-  path ran `EXT4_IOC_SHUTDOWN` on `/data`, a bind mount of the host's root filesystem
-  (the container keeps `sys_admin`), which shut down the host's `/` (2026-11-18, twice).
-  Any image for Waydroid must first patch init/vold so the container never issues
-  filesystem-shutdown ioctls or touches host mounts (docs/waydroid-aosp17.md).
+- **Never start Waydroid** (`session start`, `show-full-ui`, container service,
+  `init`) without the user's explicit OK for that run. `waydroid-container.service`
+  stays disabled.
+- Why: on early failure, init's shutdown ran `EXT4_IOC_SHUTDOWN` on `/data`, a bind
+  mount of host `/` (container keeps `sys_admin`), shutting down host `/` (2026-11-18,
+  twice). Waydroid images must first patch init/vold to never issue fs-shutdown ioctls
+  or touch host mounts (docs/waydroid-aosp17.md).
 
-## USB stick rule (keep the user's data)
+## USB stick (keep the user's data)
 
-- The stick is updated **only** with `tools/update-usb-aosp17.sh NEW.img /dev/sdX`: it
-  rewrites the OS partitions (esp, vbmeta*, boot, init_boot, vendor_boot, super) and
-  leaves `userdata`, `metadata`, `misc`, `frp`, `pclog` and the partition table alone.
-- Run it **without `sudo`**: it asks for the password itself and runs only the commands on
-  the stick as root. When a new stick image is ready, the session runs the update itself
-  (don't hand the user the command): check with `lsblk -o NAME,SIZE,MODEL,TRAN` that
-  `/dev/sdX` is the SanDisk USB stick, then type
-  `tools/update-usb-aosp17.sh --yes NEW.img /dev/sdX` into the Terminal panel
-  (`run_in_terminal`, not Bash: sudo needs a terminal); the user types the password there.
-  Read the tab to the end and report `Read back and compared: OK` or the error.
-- Never hand the user a whole-image `dd` (or anything that wipes `userdata`) for the
-  stick. If an update cannot be done in place (layout changed, AVB key changed, security
-  patch level would go back), stop and tell the user why before suggesting a full reflash.
-- Every new build must get a fresh build number and must not lower the security patch
-  level or the AVB rollback index, so the update script accepts it.
+- Update **only** with `tools/update-usb-aosp17.sh`: rewrites esp, vbmeta*, boot,
+  init_boot, vendor_boot, super; keeps userdata, metadata, misc, frp, pclog and the
+  partition table.
+- The session runs it itself, **without `sudo`** (it asks for the password): confirm with
+  `lsblk -o NAME,SIZE,MODEL,TRAN` that `/dev/sdX` is the SanDisk stick, then type
+  `tools/update-usb-aosp17.sh --yes NEW.img /dev/sdX` in the Terminal panel
+  (`run_in_terminal`, not Bash); the user enters the password. Read the tab to the end;
+  report `Read back and compared: OK` or the error.
+- Never offer a whole-image `dd` or anything that wipes userdata. If an in-place update
+  is impossible (layout/AVB key change, lower patch level), stop and explain before
+  suggesting a reflash.
+- Each build needs a fresh build number and must not lower the security patch level or
+  AVB rollback index.
