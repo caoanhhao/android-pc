@@ -1,0 +1,77 @@
+From 69257ca411a1a30a0c303db22c0b15bd99378a76 Mon Sep 17 00:00:00 2001
+From: caoanhhao <caoanhhao2@gmail.com>
+Date: Mon, 30 Nov 2026 17:11:08 +0700
+Subject: [PATCH] usb: typec: max77705: 27 W PD sink, report the contract
+ voltage as voltage_max
+
+Take a whole 9 V 3 A PDO (27 W) instead of 25 W (9 V 2.78 A): a 27 W
+charger such as the Xiaomi one (5 V 3 A, 9 V 3 A, 15 V 1.8 A, 20 V
+1.35 A) is rated for it, and the charger input takes up to 3.2 A.
+
+Report the contract voltage as VOLTAGE_MAX too. The health HAL takes
+current_max x voltage_max as the charger's power; with no voltage_max
+Android assumed 5 V.
+---
+ drivers/usb/typec/max77705_usbc.c | 21 ++++++++++++++-------
+ 1 file changed, 14 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index 65097a8cf..0c05f43cf 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -10,7 +10,7 @@
+  *
+  * This driver reports the port to the typec class, switches the USB data
+  * role, sources VBUS through the charger's OTG regulator when a sink is
+- * attached, and as a sink selects a fixed PDO of at most 9 V and 25 W,
++ * attached, and as a sink selects a fixed PDO of at most 9 V and 27 W,
+  * sequencing the charger input current limit around the request.
+  *
+  * The protocol is taken from the Samsung vendor driver; references of the
+@@ -205,15 +205,15 @@ static const struct max77705_vdm_req max77705_vdm_reqs[] = {
+  * Sink policy, ADR-003: stock's battery,max_input_voltage (9 V) and
+  * battery,max_input_current (3 A). Fixed PDOs only; never an APDO.
+  *
+- * Power: 25 W, above stock's battery,pd_charging_charge_power (15 W).
+- * Stock charges faster than 15 W only through the PCA9468 direct charger
+- * on a PPS source, which we do not drive; 25 W through the MAX77705 buck
+- * (9 V 2.78 A in, at most 3.15 A into the battery) is the step up that
+- * needs no new hardware support.
++ * Power: 27 W, a whole 9 V 3 A PDO, above stock's
++ * battery,pd_charging_charge_power (15 W). Stock charges faster than 15 W
++ * only through the PCA9468 direct charger on a PPS source, which we do
++ * not drive; 27 W through the MAX77705 buck (9 V 3 A in, at most 3.15 A
++ * into the battery) is what a fixed-PDO charger gives without it.
+  */
+ #define MAX77705_PD_MAX_MV		9000
+ #define MAX77705_PD_MAX_MA		3000
+-#define MAX77705_PD_MAX_MW		25000
++#define MAX77705_PD_MAX_MW		27000
+ /* power difference below which PDOs count as equal */
+ #define MAX77705_PD_MW_SLACK		100
+ 
+@@ -1940,6 +1940,7 @@ static const enum power_supply_property max77705_usbc_psy_props[] = {
+ 	POWER_SUPPLY_PROP_ONLINE,
+ 	POWER_SUPPLY_PROP_USB_TYPE,
+ 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_VOLTAGE_MAX,
+ 	POWER_SUPPLY_PROP_CURRENT_MAX,
+ };
+ 
+@@ -1960,7 +1961,13 @@ static int max77705_usbc_psy_get(struct power_supply *psy,
+ 		val->intval = u->pd_contract ? POWER_SUPPLY_USB_TYPE_PD :
+ 					       POWER_SUPPLY_USB_TYPE_C;
+ 		break;
++	/*
++	 * VOLTAGE_MAX too: the health HAL reports current_max x voltage_max
++	 * as the charger's power, which Android compares with its fast
++	 * charging threshold; the contract voltage is the most we get.
++	 */
+ 	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++	case POWER_SUPPLY_PROP_VOLTAGE_MAX:
+ 		val->intval = u->ccstat == MAX77705_CC_SINK ? u->voltage_uv : 0;
+ 		break;
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+-- 
+2.56.1
+
