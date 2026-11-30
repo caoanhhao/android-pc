@@ -2568,6 +2568,11 @@ next to Files and Settings, Back until its root: minimized (`hyprctl clients`: `
 `setAlwaysOnTop` transitions after it; the overview shows it at the bottom of workspace 1's
 cell; a click brings it back into a tile with the focus.
 
+Checked on the gts7l tablet (build of 2026-11-30 from 5ac8a1d, user data): Google Chrome 158 and
+Brave opt in to `OnBackInvokedCallback` (`Task root back pressed ... isOptInOnBackInvoked=true`),
+so Back at their new tab page does nothing and the window stays, as Settings does; no
+`setAlwaysOnTop` transitions repeated after it (25 transitions in total, all from launches).
+
 ## As built
 
 | Piece | Where | Process | What it does |
