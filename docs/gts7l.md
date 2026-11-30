@@ -2229,6 +2229,13 @@ trial. Stock charges at 2.1 A by default (`default_charging_current`) and goes u
 does: watch the battery temperature while it charges at 2.5 A.
 Stock also takes 3 A input on Rp 3.0 A (`rp_current_rp3`), as patch 0316 now does.
 
+**Tested** (kernel #62 in `boot`, written from Android's root adb, userdata kept, 2026-11-30
+08:30, on the same PC port at 8%): `constant_charge_current` 2.5 A, and the battery charges at
++0.9 A with the screen on (it drained before). The input limit does not hold 2.97 A: the
+charger's AICL interrupt (`max77705_aicl_irq`) steps it down 250 mA at a time while VBUS sags
+under VCHGIN (4.5 V), and on this PC port and cable it settles at 1.775 A, about 9 W. That is
+the port and cable, not the tablet; a PD wall charger gives more.
+
 Not a hardware fault as far as the readings go: the charger, gauge and port all respond, and
 the gauge reports health Good at 277 cycles with 6742 of 7255 mAh full capacity. A 0% reading
 at 3.51 V open circuit is low for a Li-ion cell, so the gauge's empty point may be set early.
