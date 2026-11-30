@@ -43,6 +43,9 @@ const POLICY_TEMP_OVERRIDE_PROP: &str = "vendor.charge_policy.debug.temp";
 /// Battery current above which the policy, while charging, reports Charging over the
 /// gauge's early Full.
 const CHARGING_MIN_UA: i32 = 50_000;
+/// Average battery current below which a held battery is reported Not charging rather than
+/// Full: the charger cannot carry the load (a 5 V port that sags), so the battery drains.
+const HOLD_DRAIN_UA: i32 = -100_000;
 
 /// The health HAL. Cloning shares the same state, so the uevent thread can hold a copy.
 #[derive(Debug, Clone)]
@@ -259,6 +262,11 @@ impl ChargeControl {
                 battery.status = ChargeStatus::Charging;
             }
             Report::AsIs => {}
+            Report::Full
+                if battery.current_avg_ua.unwrap_or(battery.current_now_ua) < HOLD_DRAIN_UA =>
+            {
+                battery.status = ChargeStatus::NotCharging;
+            }
             Report::Full => battery.status = ChargeStatus::Full,
             Report::TooCold => {
                 battery.status = ChargeStatus::NotCharging;

@@ -55,11 +55,19 @@ most every 10 minutes.
 
 | Policy state | `status` | `health` | Plugged |
 |---|---|---|---|
-| Holding (95 % reached, or plugged in above 90 %) | `FULL` | from the kernel | AC/USB as the kernel reports |
+| Holding (95 % reached, or plugged in above 90 %) | `FULL`; `NOT_CHARGING` while the average battery current is below -100 mA | from the kernel | AC/USB as the kernel reports |
 | Charging, temperature OK | from the kernel (`CHARGING`); the gauge's early `Full` is reported as `CHARGING` while > 50 mA flow in. In the Hot band, while the battery drains down to 4.15 V, it can read `FULL` | from the kernel | yes |
 | Charging, too hot | `NOT_CHARGING` | `OVERHEAT` | yes |
 | Charging, too cold | `NOT_CHARGING` | `COLD` | yes |
 | Unplugged | from the kernel | from the kernel | no |
+
+Holding does not drain the battery as long as the charger can carry the load. A weak source
+cannot: a PC's 5 V port sags, AICL settles at about 1.7 A, and with the screen on and the CPU
+busy the battery makes up the rest (gts7l-charging measured -0.47 to -0.59 A). Charging would
+not help, because the input is the limit either way. So the HAL then reports `NOT_CHARGING`
+instead of `FULL`. The level keeps falling, and at 90 % the charger is set to charge again.
+The status follows the gauge's `current_avg` at the next update. That is within 60 s (the
+battery poll), because the policy decision itself does not change.
 
 max17042 reads `Full` as soon as RepCap is within a few mAh of FullCAP, which on this pack
 happens from about 94 %, while the charger still pushes 1.4 A in. Hence the override in
@@ -204,6 +212,11 @@ The first build held the thermal stop at 4.15 V. The battery then fed the tablet
 while charging at 94 % (the gauge's early `Full`), and `dumpsys` lagged one poll behind a
 switch. Both are fixed: Charging is reported while > 50 mA flow in, and the HAL sends a second
 update one tick (15 s) after each decision change.
+
+Weak source (the PC's USB port: 5 V, input limit 1.7 A after AICL), held at 99 % with the
+screen on and 8 busy loops: `current_avg` -0.18 to -0.28 A. `dumpsys` went from status 5 to
+4 (NOT_CHARGING) at the next poll. After the loops stopped, `current_avg` was about 0 and the
+status was back to 5.
 
 Leaving the Hot band (or a charger that reports done) restarts the charge cycle:
 `restarting the charge cycle (voltage raised: true, done: true)`. gts7l-charging also saw that
