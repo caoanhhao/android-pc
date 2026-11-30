@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HyprSettings (Settings > Desktop): writes the hypr_* Settings.Secure values. -->
+<permissions>
+    <privapp-permissions package="com.android.hyprsettings">
+        <permission name="android.permission.WRITE_SECURE_SETTINGS"/>
+    </privapp-permissions>
+</permissions>

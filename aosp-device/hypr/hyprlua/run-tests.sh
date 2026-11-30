@@ -23,4 +23,5 @@ taskset -c 8-15 "$KOTLINC" -nowarn -jvm-target 17 -cp "$JUNIT" -d "$OUT/classes"
 [ -n "$(find "$OUT/classes" -name 'HyprLuaTest.class')" ] || { echo "compile failed"; exit 1; }
 classes=$(cd "$OUT/classes" && find . -name '*Test.class' | sed 's|^\./||; s|\.class$||; s|/|.|g')
 "$JAVA_HOME/bin/java" -Djava.library.path="$OUT/lib" \
+    -Dhypr.settings.xml="$HERE/../HyprSettings/res/xml/desktop_settings.xml" \
     -cp "$OUT/classes:$HERE/res:$JUNIT:$HAMCREST:$STDLIB" org.junit.runner.JUnitCore $classes

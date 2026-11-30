@@ -62,5 +62,13 @@
                 <action android:name="android.intent.action.QUICKSTEP_SERVICE"/>
             </intent-filter>
         </service>
+
+        <!-- init.lua's values of the desktop settings, for Settings > Desktop (HyprSettings);
+             call() checks WRITE_SECURE_SETTINGS. -->
+        <provider
+            android:name=".SettingsInfoProvider"
+            android:authorities="com.android.hyprlauncher.settings"
+            android:exported="true"/>
+
     </application>
 </manifest>

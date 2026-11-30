@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Settings > Desktop. Each key is a Settings.Secure name of hyprlua's ShellSettings (the host
+     test ShellSettingsTest.settingsScreenMatches checks they match); bounds and choices follow
+     ShellSettings too. -->
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:app="http://schemas.android.com/apk/res-auto"
+        android:title="@string/desktop_title">
+
+    <Preference
+        android:key="intro"
+        android:selectable="false"
+        android:summary="@string/intro"/>
+
+    <PreferenceCategory android:title="@string/cat_windows">
+        <SwitchPreferenceCompat
+            android:key="hypr_shell_tiling"
+            android:title="@string/tiling"/>
+        <ListPreference
+            android:key="hypr_general_layout"
+            android:title="@string/layout"
+            android:entries="@array/layout_entries"
+            android:entryValues="@array/layout_values"/>
+        <SeekBarPreference
+            android:key="hypr_general_gaps_in"
+            android:title="@string/gaps_in"
+            android:max="60"
+            app:min="0"
+            app:showSeekBarValue="true"/>
+        <SeekBarPreference
+            android:key="hypr_general_gaps_out"
+            android:title="@string/gaps_out"
+            android:max="80"
+            app:min="0"
+            app:showSeekBarValue="true"/>
+        <ListPreference
+            android:key="hypr_shell_caption"
+            android:title="@string/caption"
+            android:entries="@array/caption_entries"
+            android:entryValues="@array/caption_values"/>
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/cat_look">
+        <SeekBarPreference
+            android:key="hypr_general_border_size"
+            android:title="@string/border_size"
+            android:max="10"
+            app:min="0"
+            app:showSeekBarValue="true"/>
+        <SeekBarPreference
+            android:key="hypr_decoration_rounding"
+            android:title="@string/rounding"
+            android:max="40"
+            app:min="0"
+            app:showSeekBarValue="true"/>
+        <SwitchPreferenceCompat
+            android:key="hypr_decoration_shadow_enabled"
+            android:title="@string/shadow"/>
+        <SeekBarPreference
+            android:key="hypr_decoration_inactive_opacity"
+            android:title="@string/inactive_opacity"
+            android:max="100"
+            app:min="30"
+            app:showSeekBarValue="true"/>
+        <SwitchPreferenceCompat
+            android:key="hypr_animations_enabled"
+            android:title="@string/animations"/>
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/cat_bar">
+        <SwitchPreferenceCompat
+            android:key="hypr_bar_autohide"
+            android:title="@string/bar_autohide"/>
+        <SeekBarPreference
+            android:key="hypr_bar_height"
+            android:title="@string/bar_height"
+            android:max="64"
+            app:min="16"
+            app:showSeekBarValue="true"/>
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/cat_workspaces">
+        <SeekBarPreference
+            android:key="hypr_shell_workspaces"
+            android:title="@string/workspaces"
+            android:max="20"
+            app:min="1"
+            app:showSeekBarValue="true"/>
+        <ListPreference
+            android:key="hypr_binds_workspace_back_and_forth"
+            android:title="@string/back_and_forth"
+            android:entries="@array/back_and_forth_entries"
+            android:entryValues="@array/back_and_forth_values"/>
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/cat_input">
+        <ListPreference
+            android:key="hypr_shell_main_mod"
+            android:title="@string/main_mod"
+            android:entries="@array/main_mod_entries"
+            android:entryValues="@array/main_mod_values"/>
+        <SwitchPreferenceCompat
+            android:key="hypr_shell_default_binds"
+            android:title="@string/default_binds"/>
+        <ListPreference
+            android:key="hypr_shell_alt_tab"
+            android:title="@string/alt_tab"
+            android:entries="@array/alt_tab_entries"
+            android:entryValues="@array/alt_tab_values"/>
+        <ListPreference
+            android:key="hypr_input_follow_mouse"
+            android:title="@string/follow_mouse"
+            android:entries="@array/follow_mouse_entries"
+            android:entryValues="@array/follow_mouse_values"/>
+        <SwitchPreferenceCompat
+            android:key="hypr_shell_touch"
+            android:title="@string/touch"/>
+    </PreferenceCategory>
+
+    <PreferenceCategory android:title="@string/cat_apps">
+        <EditTextPreference
+            android:key="hypr_shell_terminal"
+            android:title="@string/terminal"/>
+        <EditTextPreference
+            android:key="hypr_shell_file_manager"
+            android:title="@string/file_manager"/>
+    </PreferenceCategory>
+
+    <Preference
+        android:key="hypr_reset"
+        android:title="@string/reset"
+        android:summary="@string/reset_summary"/>
+</PreferenceScreen>

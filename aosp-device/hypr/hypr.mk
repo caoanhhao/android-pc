@@ -19,3 +19,7 @@ PRODUCT_PACKAGES += hypr_overlay_latinime
 # E8: HyprTop, a btop-style system monitor (ALT + P, workspace 5). The calculator (ALT + SHIFT +
 # C) is ExactCalculator from tools/fetch-apps.sh, installed by pc.mk with the other fetched apps.
 PRODUCT_PACKAGES += HyprTop
+
+# Settings > Desktop: the shell's settings in the Settings app (Settings.Secure hypr_*, applied
+# over init.lua by HyprLauncher; HyprSettings/, hyprlua ShellSettings).
+PRODUCT_PACKAGES += HyprSettings

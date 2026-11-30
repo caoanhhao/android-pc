@@ -1,0 +1,116 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Desktop settings</string>
+    <string name="desktop_title">Desktop</string>
+    <string name="desktop_summary">Tiling, gaps, bar, keyboard and touch of the desktop shell</string>
+
+    <string name="intro">These settings apply at once. A setting changed here wins over init.lua (Documents/hypr/init.lua); one never changed here follows init.lua.</string>
+    <string name="from_init_lua">%1$s · from init.lua</string>
+    <string name="set_here">%1$s · set here</string>
+    <string name="not_set">not set</string>
+
+    <string name="cat_windows">Windows</string>
+    <string name="tiling">Tile windows</string>
+    <string name="layout">Layout</string>
+    <string name="gaps_in">Gaps between windows</string>
+    <string name="gaps_out">Gaps at the screen edges</string>
+    <string name="caption">Title bars</string>
+
+    <string name="cat_look">Look</string>
+    <string name="border_size">Border width</string>
+    <string name="rounding">Corner rounding</string>
+    <string name="shadow">Shadows</string>
+    <string name="inactive_opacity">Opacity of unfocused windows (%)</string>
+    <string name="animations">Animations</string>
+
+    <string name="cat_bar">Bar</string>
+    <string name="bar_autohide">Hide the bar until the pointer reaches the top</string>
+    <string name="bar_height">Bar height (dp)</string>
+
+    <string name="cat_workspaces">Workspaces</string>
+    <string name="workspaces">Number of workspaces</string>
+    <string name="back_and_forth">Pressing the active workspace again</string>
+
+    <string name="cat_input">Keyboard, mouse and touch</string>
+    <string name="main_mod">Main modifier key</string>
+    <string name="default_binds">Default key bindings</string>
+    <string name="alt_tab">ALT + Tab</string>
+    <string name="follow_mouse">Focus follows the mouse</string>
+    <string name="touch">Touch gestures</string>
+
+    <string name="cat_apps">Apps</string>
+    <string name="terminal">Terminal app (package)</string>
+    <string name="file_manager">File manager app (package)</string>
+
+    <string name="reset">Reset to init.lua</string>
+    <string name="reset_summary">Forget every setting changed here</string>
+    <string name="reset_done">Desktop settings reset to init.lua</string>
+
+    <string-array name="layout_entries">
+        <item>Dwindle (binary splits)</item>
+        <item>Master and stack</item>
+    </string-array>
+    <string-array name="layout_values">
+        <item>dwindle</item>
+        <item>master</item>
+    </string-array>
+
+    <string-array name="caption_entries">
+        <item>None</item>
+        <item>Floating windows only</item>
+        <item>All windows</item>
+    </string-array>
+    <string-array name="caption_values">
+        <item>none</item>
+        <item>floating</item>
+        <item>all</item>
+    </string-array>
+
+    <string-array name="back_and_forth_entries">
+        <item>Stays there</item>
+        <item>Goes back to the previous workspace</item>
+        <item>Goes back to the previous workspace of this display</item>
+    </string-array>
+    <string-array name="back_and_forth_values">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+    </string-array>
+
+    <string-array name="main_mod_entries">
+        <item>ALT</item>
+        <item>SUPER (Windows key)</item>
+        <item>CTRL</item>
+    </string-array>
+    <string-array name="main_mod_values">
+        <item>ALT</item>
+        <item>SUPER</item>
+        <item>CTRL</item>
+    </string-array>
+
+    <string-array name="alt_tab_entries">
+        <item>Window switcher</item>
+        <item>Cycle windows</item>
+        <item>Overview</item>
+        <item>Run the ALT + Tab binding</item>
+        <item>Nothing</item>
+    </string-array>
+    <string-array name="alt_tab_values">
+        <item>switcher</item>
+        <item>cycle</item>
+        <item>overview</item>
+        <item>bind</item>
+        <item>off</item>
+    </string-array>
+
+    <string-array name="follow_mouse_entries">
+        <item>On hover</item>
+        <item>On click</item>
+        <item>Never</item>
+    </string-array>
+    <string-array name="follow_mouse_values">
+        <item>1</item>
+        <item>0</item>
+        <item>3</item>
+    </string-array>
+</resources>

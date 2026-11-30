@@ -17,6 +17,39 @@ clear error. The bar (`hl.bar`, `hl.bar_module`) is this shell's own.
 | Errors | a syntax or runtime error, a bad value or an unknown option: the new file is not used, the last good configuration stays, and a red strip under the bar shows `init.lua: config error` and the message with its line (`init.lua:12: general.gaps_in: expected a whole number, got 'wide'`), until a save loads again. Errors in event hooks, Lua binds and timers show as notifications |
 | Warnings | options that exist in Hyprland but do nothing here (`decoration.blur.*`, most of `input.*`, ...), unsupported bind flags, ignored rule effects: the file loads, a yellow notification lists them, logcat (`HyprLua`) has all |
 | Before unlock | the shared storage is not mounted; the last good configuration (kept in device-protected storage) is applied until the user unlocks, then init.lua loads. On a first boot, with nothing kept yet, the default init.lua and binds.lua bundled in the APK are applied instead, so the shell starts with the same configuration first run writes |
+| Settings app | Settings > Desktop (HyprSettings) sets a few options from the device; see "Settings > Desktop" below. A setting changed there wins over init.lua |
+
+### Settings > Desktop
+
+The Settings app has a **Desktop** entry (home page, personalize group) for the common options,
+so they can be changed without editing init.lua. It is `HyprSettings`
+(`aosp-device/hypr/HyprSettings`), an activity Settings injects on its home page (system app,
+`com.android.settings.action.EXTRA_SETTINGS`, category `com.android.settings.category.ia.homepage`);
+Settings itself is not patched.
+
+- Each setting is a Settings.Secure string named `hypr_` + the option with `_` for dots
+  (`hypr_general_gaps_in`, `hypr_bar_autohide`); the list, kinds and bounds are hyprlua's
+  `ShellSettings`.
+- HyprLauncher loads init.lua, then sets the stored values over it as `hl.config` / `hl.bar`
+  would, and sends the result to the shell through `IHyprShell.setConfig`. It observes the keys,
+  so a change reloads the configuration at once (300 ms debounce); no reboot.
+- An unset key (never changed, or after **Reset to init.lua**) leaves the option to init.lua. A
+  bad value is skipped with a warning (`Settings hypr_... = '...': ...`).
+- The screen shows init.lua's value for an unset setting: HyprLauncher answers
+  `content://com.android.hyprlauncher.settings` `call("base")` (callers need
+  `WRITE_SECURE_SETTINGS`).
+
+| Section | Settings (option) |
+|---|---|
+| Windows | tiling (`shell.tiling`), layout, gaps in/out, title bars (`shell.caption`) |
+| Look | border width, rounding, shadows, unfocused opacity, animations |
+| Bar | autohide, height (`hl.bar` fields) |
+| Workspaces | count (`shell.workspaces`, 1..20 here), `binds.workspace_back_and_forth` |
+| Keyboard, mouse and touch | `shell.main_mod`, `shell.default_binds`, `shell.alt_tab`, `input.follow_mouse`, `shell.touch` |
+| Apps | `shell.terminal`, `shell.file_manager` |
+
+From adb: `adb shell settings put secure hypr_general_gaps_in 0`, and
+`adb shell settings delete secure hypr_general_gaps_in` to hand it back to init.lua.
 
 Edit live from the host (Waydroid or adb):
 

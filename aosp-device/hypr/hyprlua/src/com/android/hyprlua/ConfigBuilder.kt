@@ -133,6 +133,9 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
     private val workspaceRules = LinkedHashMap<Int, Pair<WorkspaceRule, Boolean>>()
     private val gestures = ArrayList<Gesture>()
     private var bar = BarConfig()
+
+    /** The bar as configured so far (ShellSettings reads it). */
+    val barConfig: BarConfig get() = bar
     private val barModules = LinkedHashMap<String, BarModule>()
     private val warned = LinkedHashSet<String>()
     private var nextId = 1
