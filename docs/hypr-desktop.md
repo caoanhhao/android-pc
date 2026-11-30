@@ -2572,6 +2572,8 @@ Checked on the gts7l tablet (build of 2026-11-30 from 5ac8a1d, user data): Googl
 Brave opt in to `OnBackInvokedCallback` (`Task root back pressed ... isOptInOnBackInvoked=true`),
 so Back at their new tab page does nothing and the window stays, as Settings does; no
 `setAlwaysOnTop` transitions repeated after it (25 transitions in total, all from launches).
+Where Winds Meet (1.16.8) opts in too: Back at its title screen does nothing, the window
+stays tiled and focused, no transition follows.
 
 ## As built
 
