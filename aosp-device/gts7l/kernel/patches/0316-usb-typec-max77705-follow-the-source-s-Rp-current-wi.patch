@@ -1,0 +1,91 @@
+From e5a8196c2bf6bb687ad56f1270a36be79b10bd6a Mon Sep 17 00:00:00 2001
+From: caoanhhao <caoanhhao2@gmail.com>
+Date: Mon, 30 Nov 2026 07:41:07 +0700
+Subject: [PATCH] usb: typec: max77705: follow the source's Rp current without
+ PD
+
+Without a PD contract the charger input limit stayed at what BC1.2
+detection set: 900 mA on a PC's USB 3 port, even when the port's Rp
+advertises 3 A. The tablet draws more than that while in use, so the
+battery kept draining while plugged in; at 0% Android shut down with
+"shutdown,battery", VBUS powered it back on, and it looped.
+
+Set the input limit from Rp as a sink with no contract: 3 A (capped by
+the 15 W sink policy) or 1.5 A, else restore the base limit. A PD
+contract still sets its own limit.
+---
+ drivers/usb/typec/max77705_usbc.c | 36 ++++++++++++++++++++++++++++++-
+ 1 file changed, 35 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index 4d0eecf77..e0c3b258b 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -803,6 +803,36 @@ static enum typec_pwr_opmode max77705_usbc_opmode(u8 cc_status0)
+ 	}
+ }
+ 
++/*
++ * Without a PD contract the source's Rp sets what we may draw at 5 V: 1.5 A
++ * or 3 A (Type-C 1.2, 4.6.2.1), else what BC1.2 detection left in the
++ * charger. Not touching the limit left a 3 A port (a PC's Type-C port) at
++ * the 900 mA of USB 3 SDP, below what the tablet uses, so the battery ran
++ * flat while plugged in.
++ */
++static void max77705_usbc_rp_ilim(struct max77705_usbc *u)
++{
++	int ua;
++
++	if (!u->chg_psy || u->pd_contract || u->ccstat != MAX77705_CC_SINK)
++		return;
++
++	switch (max77705_usbc_opmode(u->cc_status0)) {
++	case TYPEC_PWR_MODE_3_0A:
++		ua = min(MAX77705_PD_MAX_MA, MAX77705_PD_MAX_MW / 5) * 1000;
++		break;
++	case TYPEC_PWR_MODE_1_5A:
++		ua = 1500000;
++		break;
++	default:
++		max77705_usbc_restore_ilim(u);
++		return;
++	}
++
++	if (max77705_usbc_set_ilim(u, ua))
++		dev_warn(u->dev, "cannot set the Rp input limit %d uA\n", ua);
++}
++
+ static void max77705_usbc_orient(struct max77705_usbc *u,
+ 				 enum typec_orientation orientation)
+ {
+@@ -917,8 +947,10 @@ static void max77705_usbc_update_cc(struct max77705_usbc *u, u8 cc_status0)
+ 			     TYPEC_SOURCE : TYPEC_SINK);
+ 
+ 	if (ccstat == old) {
+-		if (ccstat == MAX77705_CC_SINK && !u->pd_contract)
++		if (ccstat == MAX77705_CC_SINK && !u->pd_contract) {
+ 			typec_set_pwr_opmode(u->port, max77705_usbc_opmode(cc_status0));
++			max77705_usbc_rp_ilim(u);
++		}
+ 		return;
+ 	}
+ 
+@@ -938,6 +970,7 @@ static void max77705_usbc_update_cc(struct max77705_usbc *u, u8 cc_status0)
+ 			max77705_usbc_register_partner(u, TYPEC_ACCESSORY_NONE);
+ 		}
+ 		u->voltage_uv = 5000000;
++		max77705_usbc_rp_ilim(u);
+ 		break;
+ 	case MAX77705_CC_SOURCE:
+ 		typec_set_pwr_role(u->port, TYPEC_SOURCE);
+@@ -1203,6 +1236,7 @@ static void max77705_usbc_hard_reset(struct max77705_usbc *u)
+ 	max77705_usbc_pd_reset(u);
+ 	typec_set_pwr_opmode(u->port, max77705_usbc_opmode(u->cc_status0));
+ 	u->voltage_uv = 5000000;
++	max77705_usbc_rp_ilim(u);
+ 	power_supply_changed(u->psy);
+ }
+ 
+-- 
+2.56.1
+

@@ -2188,3 +2188,42 @@ bug. Costs a little shader speed: uniform work runs per wave instead of once.
 Still open: whether the hardware or ir3 is at fault (cat5 in a late preamble on a650), and
 whether a narrower change (keep preambles, but no texture instructions in them) is enough.
 
+
+## 31. Resets while plugged into a PC: the battery ran flat at 900 mA (2026-11-30)
+
+The user saw the tablet reset many times. Every recent boot had the same reason:
+`ro.boot.bootreason` and `sys.boot.reason` were `shutdown,battery`, and
+`persist.sys.boot.reason.history` held only `shutdown,battery` entries after the last flash.
+`/sys/fs/pstore` was empty: no panic, no watchdog. Two of the resets were watched live (07:29
+and 07:33 on 2026-11-30): the tablet booted, reached the lock screen, and powered off again
+within a minute or two.
+
+State on USB from the host PC, battery at 0%:
+
+| Supply | Reading |
+|---|---|
+| `max77705-usbc` | online, `usb_type` C (no PD contract), `current_max` 3 A (Rp 3.0 A) |
+| `max77705-charger` | `Charging`, **`input_current_limit` 900 mA** |
+| `max170xx_battery` | `Discharging`, capacity 0, 3.51 V, `current_now` -15 mA, `current_avg` -71 mA |
+
+The loop: the charger input stayed at the 900 mA that BC1.2 left for a USB 3 port, about 4.5 W
+in, less than the tablet uses while it boots and runs. The battery kept discharging while
+plugged in, so `max17042_get_status()` reported `Discharging`. BatteryService shuts down at
+level 0 unless the status is `Charging` (`shouldShutdownLocked`), so it shut down with
+`shutdown,battery`. VBUS then powered the tablet on again, and the cycle repeated without the
+battery ever gaining charge.
+
+Cause in our tree: `max77705_usbc` (patch 0053) only set the input limit for a PD contract.
+With no contract it left BC1.2's value, although the port's Rp advertised 3 A.
+
+Fix, patch 0316: as a sink without a PD contract, set the input limit from Rp: 3 A, capped by
+the 15 W sink policy (2.97 A), or 1.5 A. With Default USB Rp it restores the probe-time
+limit. A PD contract still sets its own limit, and a hard reset falls back to Rp.
+
+Not a hardware fault as far as the readings go: the charger, gauge and port all respond, and
+the gauge reports health Good at 277 cycles with 6742 of 7255 mAh full capacity. A 0% reading
+at 3.51 V open circuit is low for a Li-ion cell, so the gauge's empty point may be set early.
+That is a separate question.
+
+Even with the fix, a 5 V port gives at most about 15 W. A heavy game such as Where Winds Meet
+can still draw more than that, so use the wall charger (PD, 9 V) for long sessions.
