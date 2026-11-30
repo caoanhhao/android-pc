@@ -2252,7 +2252,8 @@ the battery charges at up to 3.15 A, the charger's maximum and stock's `max_char
 On the Xiaomi charger: PDO 2, 9 V 3 A, input limit 2.775 A, and the battery averages +2.82 A
 (2.61-2.85 A over 3 min, 41-43%, screen on), against +2.5 A at 15 W and +0.9 A before patch
 0316. Battery temperature went from 38.6 to 39.5 C. Nothing lowers the current when the battery
-is hot yet (stock's `swelling_*` steps), so keep an eye on it. 40 W and more needs the PCA9468
+is hot yet (stock's `swelling_*` steps), so keep an eye on it. (Since then the health HAL's
+charge policy does this: docs/gts7l-charge-policy.md.) 40 W and more needs the PCA9468
 direct charger on a PPS source (not done).
 
 Measuring without a USB cable: adb runs over Wi-Fi on the tablet's `wlan0` address, port 5555

@@ -33,3 +33,9 @@ firmware_directories /mnt/vendor/firmware/ /vendor/firmware/
 /dev/tee0         0660  system  system
 /dev/goodix_fp    0660  system  system
 /dev/qseecom      0660  system  system
+
+# Charge policy in the health HAL (user system, docs/gts7l-charge-policy.md): charging on or
+# held (kernel patch 0320), fast-charge current and float voltage of the MAX77705.
+/sys/class/power_supply/max77705-charger  charge_behaviour         0664  system  system
+/sys/class/power_supply/max77705-charger  constant_charge_current  0664  system  system
+/sys/class/power_supply/max77705-charger  constant_charge_voltage  0664  system  system

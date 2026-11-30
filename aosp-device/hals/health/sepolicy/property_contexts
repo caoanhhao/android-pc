@@ -1,0 +1,4 @@
+ro.vendor.charge_policy.enable    u:object_r:vendor_charge_policy_prop:s0 exact bool
+vendor.charge_policy.state        u:object_r:vendor_charge_policy_prop:s0 exact string
+vendor.charge_policy.debug.level  u:object_r:vendor_charge_policy_prop:s0 exact int
+vendor.charge_policy.debug.temp   u:object_r:vendor_charge_policy_prop:s0 exact int
