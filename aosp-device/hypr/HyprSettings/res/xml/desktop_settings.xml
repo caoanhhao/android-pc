@@ -125,6 +125,24 @@
             android:title="@string/file_manager"/>
     </PreferenceCategory>
 
+    <!-- Not shell settings: the health HAL's charge limit (BatteryProtection), shown only where
+         the charge policy runs. -->
+    <PreferenceCategory
+        android:key="cat_battery"
+        android:title="@string/cat_battery">
+        <SwitchPreferenceCompat
+            android:key="battery_protect"
+            android:title="@string/battery_protect"
+            android:summary="@string/battery_protect_summary"/>
+        <ListPreference
+            android:key="battery_limit"
+            android:title="@string/battery_limit"
+            android:dependency="battery_protect"
+            android:entries="@array/battery_limit_entries"
+            android:entryValues="@array/battery_limit_values"
+            app:useSimpleSummaryProvider="true"/>
+    </PreferenceCategory>
+
     <Preference
         android:key="hypr_reset"
         android:title="@string/reset"

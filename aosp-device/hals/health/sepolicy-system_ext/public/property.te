@@ -1,0 +1,5 @@
+# persist.sys.charge_policy.limit: the user's charge limit (85, 95 or off), set from
+# Settings > Desktop (HyprSettings) and read by the health HAL's charge policy
+# (docs/gts7l-charge-policy.md). A system property, since no coredomain may set a vendor
+# one; public, so the vendor HAL may read it.
+system_public_prop(charge_limit_prop)

@@ -12,9 +12,13 @@ import kotlin.math.roundToInt
 /**
  * The preferences' storage: the desktop settings in Settings.Secure (hyprlua's ShellSettings),
  * which HyprLauncher applies over init.lua as soon as one changes. An unset setting reads as
- * init.lua's value ([base], from HyprLauncher's SettingsInfoProvider).
+ * init.lua's value ([base], from HyprLauncher's SettingsInfoProvider). The battery protection
+ * preferences are not shell settings; [battery] stores them.
  */
-class SecureStore(private val cr: ContentResolver) : PreferenceDataStore() {
+class SecureStore(
+    private val cr: ContentResolver,
+    private val battery: BatteryProtection,
+) : PreferenceDataStore() {
     /**
      * Off while the screen is inflated: preferences persist the value they start with
      * (onSetInitialValue), which would turn every unset setting into a set one. Only the
@@ -61,17 +65,29 @@ class SecureStore(private val cr: ContentResolver) : PreferenceDataStore() {
         Settings.Secure.putString(cr, key, value)
     }
 
-    override fun getString(key: String, defValue: String?): String? = effective(key) ?: defValue
+    override fun getString(key: String, defValue: String?): String? =
+        if (key == BatteryProtection.KEY_LIMIT) battery.limit() else effective(key) ?: defValue
 
     override fun putString(key: String, value: String?) {
         if (!acceptWrites) return
+        if (key == BatteryProtection.KEY_LIMIT) {
+            value?.let(battery::setLimit)
+            return
+        }
         if (value.isNullOrBlank()) Settings.Secure.putString(cr, key, null) else write(key, value.trim())
     }
 
     override fun getBoolean(key: String, defValue: Boolean): Boolean =
-        effective(key)?.toBooleanStrictOrNull() ?: defValue
+        if (key == BatteryProtection.KEY_ON) {
+            battery.isOn()
+        } else {
+            effective(key)?.toBooleanStrictOrNull() ?: defValue
+        }
 
-    override fun putBoolean(key: String, value: Boolean) = write(key, "$value")
+    override fun putBoolean(key: String, value: Boolean) {
+        if (key != BatteryProtection.KEY_ON) return write(key, "$value")
+        if (acceptWrites) battery.setOn(value)
+    }
 
     override fun getInt(key: String, defValue: Int): Int {
         val v = effective(key) ?: return defValue

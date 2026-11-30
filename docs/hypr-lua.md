@@ -38,6 +38,10 @@ Settings itself is not patched.
 - The screen shows init.lua's value for an unset setting: HyprLauncher answers
   `content://com.android.hyprlauncher.settings` `call("base")` (callers need
   `WRITE_SECURE_SETTINGS`).
+- Where the health HAL runs the charge policy (the gts7l), a **Battery** category has "Protect
+  battery" and "Maximum charge" (85 % / 95 %). They are not shell settings: they set
+  `persist.sys.charge_policy.limit` (docs/gts7l-charge-policy.md, "The setting"), and
+  **Reset to init.lua** leaves them alone.
 
 | Section | Settings (option) |
 |---|---|

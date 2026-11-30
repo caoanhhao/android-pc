@@ -1,0 +1,1 @@
+persist.sys.charge_policy.limit  u:object_r:charge_limit_prop:s0 exact enum 85 95 off

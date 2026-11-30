@@ -19,7 +19,7 @@ use log::{error, warn};
 use pchal::uevent::UeventSocket;
 use pchal::Service;
 
-use crate::health::Health;
+use crate::health::{Health, POLICY_LIMIT_PROP};
 
 const LOG_TAG: &str = "android.hardware.health-service.pc";
 const POWER_SUPPLY_DIR: &str = "/sys/class/power_supply";
@@ -85,11 +85,15 @@ fn spawn_battery_poller(health: Health) {
     }
 }
 
-/// The charge policy follows the battery temperature, which changes without uevents.
+/// The charge policy follows the battery temperature, which changes without uevents, and
+/// the user's charge limit, which applies as soon as it changes.
 fn spawn_policy_poller(health: Health) {
-    let spawned = thread::Builder::new().name("policy".into()).spawn(move || loop {
-        thread::sleep(POLICY_POLL);
-        health.tick();
+    let spawned = thread::Builder::new().name("policy".into()).spawn(move || {
+        let mut limit = props::Watch::new(POLICY_LIMIT_PROP);
+        loop {
+            limit.wait(POLICY_POLL);
+            health.tick();
+        }
     });
     if let Err(err) = spawned {
         error!("cannot start the policy thread: {err}");

@@ -39,5 +39,10 @@ BOARD_VENDOR_SEPOLICY_DIRS += \
 # The hypr desktop shell's system properties (PcSystemUI -> system_server).
 SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += device/android-pc/pc_x86_64/hypr/sepolicy
 
+# The user's charge limit (Settings > Desktop -> health HAL): a system_ext property the vendor
+# HAL reads (docs/gts7l-charge-policy.md, "The setting").
+SYSTEM_EXT_PUBLIC_SEPOLICY_DIRS += device/android-pc/pc_x86_64/hals/health/sepolicy-system_ext/public
+SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += device/android-pc/pc_x86_64/hals/health/sepolicy-system_ext/private
+
 # HyprTop, the system monitor (E8): hyprtopd's domain and what HyprTop (system_app) may read.
 SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += device/android-pc/pc_x86_64/hypr/HyprTop/sepolicy

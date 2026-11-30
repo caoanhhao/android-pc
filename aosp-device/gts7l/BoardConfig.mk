@@ -126,4 +126,7 @@ BOARD_VENDOR_SEPOLICY_DIRS += \
     $(foreach hal,$(GTS7L_HALS),$(wildcard $(PC_DEVICE_DIR)/hals/$(hal)/sepolicy))
 SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += \
     $(PC_DEVICE_DIR)/hypr/sepolicy \
-    $(PC_DEVICE_DIR)/hypr/HyprTop/sepolicy
+    $(PC_DEVICE_DIR)/hypr/HyprTop/sepolicy \
+    $(PC_DEVICE_DIR)/hals/health/sepolicy-system_ext/private
+# The user's charge limit (Settings > Desktop -> health HAL), docs/gts7l-charge-policy.md.
+SYSTEM_EXT_PUBLIC_SEPOLICY_DIRS += $(PC_DEVICE_DIR)/hals/health/sepolicy-system_ext/public

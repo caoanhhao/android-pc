@@ -23,7 +23,7 @@ use log::{debug, info, warn};
 use pchal::Callbacks;
 
 use crate::charger::{Charger, Target};
-use crate::policy::{Config, Decision, Policy, Reading, Report};
+use crate::policy::{Config, Decision, Levels, Policy, Reading, Report};
 use crate::props;
 use crate::supply::{Battery, BatteryHealth, CapacityLevel, ChargeStatus, Snapshot};
 
@@ -34,7 +34,9 @@ const NO_BATTERY_LEVEL: i32 = 100;
 
 /// Turns the battery protection charge policy on (set by the gts7l product).
 const POLICY_ENABLE_PROP: &str = "ro.vendor.charge_policy.enable";
-/// The policy's state, `phase/zone/charge|hold`, for logs and tests.
+/// The user's charge limit, `85`, `95` (unset) or `off`, from Settings > Desktop.
+pub const POLICY_LIMIT_PROP: &str = "persist.sys.charge_policy.limit";
+/// The policy's state, `phase/zone/charge|hold/limit`, for logs and tests.
 const POLICY_STATE_PROP: &str = "vendor.charge_policy.state";
 /// Debug overrides of the level and temperature (tenths of a degree Celsius) the policy
 /// sees; only root can set them. What Android is told stays the real reading.
@@ -43,6 +45,8 @@ const POLICY_TEMP_OVERRIDE_PROP: &str = "vendor.charge_policy.debug.temp";
 /// Battery current above which the policy, while charging, reports Charging over the
 /// gauge's early Full.
 const CHARGING_MIN_UA: i32 = 50_000;
+/// Without a charge limit, a charger that has finished is restarted only below this level.
+const RECHARGE_LEVEL: i32 = 98;
 /// Average battery current below which a held battery is reported Not charging rather than
 /// Full: the charger cannot carry the load (a 5 V port that sags), so the battery drains.
 const HOLD_DRAIN_UA: i32 = -100_000;
@@ -206,6 +210,9 @@ impl IHealth for Health {
 struct ChargeControl {
     policy: Policy,
     charger: Charger,
+    /// [`POLICY_LIMIT_PROP`] as last read (`None` before the first read), so a change is
+    /// seen and a bad value logged once.
+    setting: Option<Option<String>>,
     last: Option<Decision>,
     /// Ticks that still owe the clients an update after a decision change.
     updates_due: u8,
@@ -222,7 +229,31 @@ impl ChargeControl {
             return None;
         };
         info!("charge policy on {}", charger.name());
-        Some(Self { policy: Policy::new(Config::gts7l()), charger, last: None, updates_due: 0 })
+        let mut control = Self {
+            policy: Policy::new(Config::gts7l(), Some(Levels::MAX_95)),
+            charger,
+            setting: None,
+            last: None,
+            updates_due: 0,
+        };
+        control.read_setting();
+        Some(control)
+    }
+
+    /// Follows the user's charge limit. A bad value keeps the default rather than charging
+    /// to 100 %.
+    fn read_setting(&mut self) {
+        let setting = props::read(POLICY_LIMIT_PROP);
+        if self.setting.as_ref() == Some(&setting) {
+            return;
+        }
+        info!("charge policy: limit {}", setting.as_deref().unwrap_or("unset"));
+        let levels = Levels::from_setting(setting.as_deref()).unwrap_or_else(|err| {
+            warn!("charge policy: {err}");
+            Some(Levels::MAX_95)
+        });
+        self.policy.set_levels(levels);
+        self.setting = Some(setting);
     }
 
     /// Whether this tick owes the clients an update.
@@ -245,11 +276,15 @@ impl ChargeControl {
             temp_tenths_c: override_prop(POLICY_TEMP_OVERRIDE_PROP)
                 .unwrap_or(battery.temp_tenths_c),
         };
+        self.read_setting();
         let decision = self.policy.update(reading);
         self.charger.apply(Target {
             charge: decision.charge,
             current_ua: decision.current_ua,
             voltage_uv: decision.voltage_uv,
+            // Without a limit a done charger at the top stays done, as stock recharges only
+            // after a drop; the limits stop before the top, so a done charger there is early.
+            restart_when_done: decision.levels.is_some() || reading.level < RECHARGE_LEVEL,
         });
         match decision.report {
             // max17042 reads Full whenever RepCap is within a few mAh of FullCAP, which on
@@ -289,10 +324,11 @@ impl ChargeControl {
             battery.current_now_ua / 1000,
         );
         let state = format!(
-            "{:?}/{:?}/{}",
+            "{:?}/{:?}/{}/{}",
             decision.phase,
             decision.zone,
-            if decision.charge { "charge" } else { "hold" }
+            if decision.charge { "charge" } else { "hold" },
+            decision.levels.map_or_else(|| "off".to_owned(), |levels| levels.hold.to_string()),
         );
         props::write(POLICY_STATE_PROP, &state.to_lowercase());
         self.last = Some(decision);

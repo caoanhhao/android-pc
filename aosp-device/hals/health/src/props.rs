@@ -38,3 +38,39 @@ pub fn write(name: &str, value: &str) {
         let _ = (name, value);
     }
 }
+
+/// Waits for changes of one property.
+pub struct Watch {
+    #[cfg(target_os = "android")]
+    watcher: Option<rustutils::android::system_properties::PropertyWatcher>,
+}
+
+impl Watch {
+    /// Watches property `name`, which need not exist yet.
+    pub fn new(name: &str) -> Self {
+        #[cfg(target_os = "android")]
+        {
+            use rustutils::android::system_properties::PropertyWatcher;
+            let watcher = PropertyWatcher::new(name)
+                .inspect_err(|err| log::warn!("cannot watch {name}: {err}"))
+                .ok();
+            Self { watcher }
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = name;
+            Self {}
+        }
+    }
+
+    /// Returns when the property changes or after `timeout`, whichever comes first.
+    pub fn wait(&mut self, timeout: std::time::Duration) {
+        #[cfg(target_os = "android")]
+        if let Some(watcher) = &mut self.watcher {
+            // A timeout is reported as an error too; either way the caller re-reads.
+            let _ = watcher.wait(Some(timeout));
+            return;
+        }
+        std::thread::sleep(timeout);
+    }
+}

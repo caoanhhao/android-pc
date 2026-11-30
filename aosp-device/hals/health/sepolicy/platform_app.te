@@ -1,0 +1,3 @@
+# Settings > Desktop (HyprSettings, a platform app) shows the battery protection only when
+# the charge policy runs.
+get_prop(platform_app, vendor_charge_policy_prop)

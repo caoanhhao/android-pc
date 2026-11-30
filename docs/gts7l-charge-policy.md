@@ -14,6 +14,10 @@ now does four things:
 4. **Resume at 90 %.** While still plugged in, charging starts again when the level falls to
    90 %, and it charges up to 95 % again.
 
+Rules 2-4 are the user's to change in **Settings > Desktop > Battery** (see "The setting"):
+a maximum of 95 % (the default, above) or 85 % (stock Samsung's "Protect battery"), or off,
+which charges to 100 %. The thermal steps stay on whatever the setting.
+
 ## Where it lives
 
 | Piece | What |
@@ -24,7 +28,9 @@ now does four things:
 | `hals/health/src/health.rs` | `ChargeControl`: runs the policy on every reading (uevents, the 60 s poll and a 15 s policy poll), drives the charger, and rewrites the status Android sees. |
 | `gts7l/aosp_gts7l.mk` | `ro.vendor.charge_policy.enable=true`. The PC product does not set it, so its health HAL is unchanged. |
 | `gts7l/ueventd.gts7l.rc` | The three charger attributes `0664 system system` for the HAL (user `system`). |
-| `hals/health/sepolicy` | Write `sysfs_batteryinfo`; read and set `vendor_charge_policy_prop`. |
+| `hals/health/sepolicy` | Write `sysfs_batteryinfo`; read and set `vendor_charge_policy_prop`; read `charge_limit_prop`. `platform_app` (HyprSettings) reads `vendor_charge_policy_prop`. |
+| `hals/health/sepolicy-system_ext` | `charge_limit_prop` (`persist.sys.charge_policy.limit`), set by `platform_app`. |
+| `hypr/HyprSettings` (`BatteryProtection.kt`) | Settings > Desktop > Battery: the "Protect battery" switch and "Maximum charge". |
 
 ### How the charger holds
 
@@ -76,9 +82,47 @@ the second row.
 The level is the real one, for example 95 % rather than 100 %. With `FULL` the lock screen says
 "Charged" and SystemUI shows no charging animation.
 
+## The setting
+
+`persist.sys.charge_policy.limit` holds the user's choice: `95` (also when unset), `85` or
+`off`. Settings > Desktop > Battery sets it. Its category is shown only where
+`ro.vendor.charge_policy.enable` is true:
+
+| Settings > Desktop > Battery | Property | Hold at | Resume at |
+|---|---|---|---|
+| Protect battery on, maximum 95 % | `95` (or unset) | 95 % | 90 % |
+| Protect battery on, maximum 85 % | `85` | 85 % | 80 % |
+| Protect battery off | `off` | â€“ (charges to 100 %) | â€“ |
+
+The screen reads the property and writes it only when the user changes something. While the
+switch is off, the maximum picked last is kept in the app's own preferences, so turning
+protection on again restores it.
+
+The HAL's policy thread waits on the property (`PropertyWatcher`) with the 15 s poll as timeout,
+so a change applies within a moment:
+
+- **Off** releases a held battery at once: the next decision is Charging, the charger goes back
+  to `auto`, and Android sees the kernel's status again. Without a limit, a charger that
+  reports done is restarted only below 98 % (stock recharges after a drop too), not every 10
+  minutes at 100 %.
+- **On** (or a lower maximum) above the new maximum holds at once and reports `FULL`.
+- **A higher maximum** while held at or below the new resume level charges again (85 â†’ 95 while
+  held at 85 % charges to 95 %).
+
+The property is a system one, `system_public_prop` from system_ext's public policy: no
+coredomain may set any vendor property (`system/sepolicy/private/property.te`, "Neverallow
+coredomain to set vendor properties"), while a public system property is readable from vendor.
+Its `property_contexts` limits it to `85`, `95` and `off`. Any other value (set with root) keeps the
+95 % default and logs a warning. `vendor_charge_policy_prop` became `vendor_restricted_prop` so
+the app can read `ro.vendor.charge_policy.enable`.
+
+85 % with resume at 80 % keeps the same 5-point band as the default.
+
 ## Thresholds
 
 ### Level
+
+The default (95 %) maximum:
 
 | Rule | Value | Why |
 |---|---|---|
@@ -149,9 +193,10 @@ Android's own limit stays as it is: BatteryService shuts the tablet down at 68 Â
 
 - logcat tag `android.hardware.health-service.pc` logs one line per decision change, for
   example:
-  `charge policy: Holding/Normal: hold at 3150 mA, 4350 mV (level 95%, 31.2 C, battery -4 mA)`.
-- `vendor.charge_policy.state` holds `phase/zone/charge|hold`, for example
-  `holding/normal/hold` or `charging/hot/charge`.
+  `charge policy: Holding/Normal: hold at 3150 mA, 4350 mV, limit 95 % (level 95%, 31.2 C, battery -4 mA)`,
+  and `charge policy: limit 85` when the setting changes.
+- `vendor.charge_policy.state` holds `phase/zone/charge|hold/limit`, for example
+  `holding/normal/hold/95`, `charging/hot/charge/85` or `charging/normal/charge/off`.
 - Root-only overrides of what the *policy* sees (Android is still told the real values):
 
   ```
@@ -178,9 +223,10 @@ Android's own limit stays as it is: BatteryService shuts the tablet down at 68 Â
 
 ## Verification
 
-**Host tests:** `android.hardware.health-service.pc_policy_test` has 17 tests covering the
-bands, hysteresis, the 95/90 rules, unplugging, hold voltage and hot-to-cold jumps.
-`android.hardware.health-service.pc_charger_test` has 6 tests on a fake sysfs.
+**Host tests:** `android.hardware.health-service.pc_policy_test` has 23 tests covering the
+bands, hysteresis, the 95/90 and 85/80 rules, no limit, switching the limit while plugged in,
+the setting values, unplugging, hold voltage and hot-to-cold jumps.
+`android.hardware.health-service.pc_charger_test` has 7 tests on a fake sysfs.
 
 **Tablet** (SM-T875, 2026-11-30, Xiaomi PD charger at 9 V 3 A). Kernel #65 (0320 and
 gts7l-charging's 0330) was already in `boot`. The new `vendor` was written over Wi-Fi adb root

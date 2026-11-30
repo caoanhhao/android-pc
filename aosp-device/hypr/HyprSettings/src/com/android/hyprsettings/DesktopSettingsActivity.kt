@@ -29,7 +29,7 @@ class DesktopSettingsFragment : PreferenceFragmentCompat() {
     private lateinit var store: SecureStore
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        store = SecureStore(requireContext().contentResolver)
+        store = SecureStore(requireContext().contentResolver, BatteryProtection(requireContext()))
         inflate()
     }
 
@@ -41,6 +41,7 @@ class DesktopSettingsFragment : PreferenceFragmentCompat() {
         preferenceManager.preferenceDataStore = store
         setPreferencesFromResource(R.xml.desktop_settings, null)
         store.acceptWrites = true
+        findPreference<Preference>("cat_battery")?.isVisible = BatteryProtection.available()
         forEach(preferenceScreen) { p ->
             if (ShellSettings.byKey(p.key) == null) return@forEach
             p.onPreferenceChangeListener = Preference.OnPreferenceChangeListener { pref, _ ->

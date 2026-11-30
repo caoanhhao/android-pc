@@ -28,6 +28,8 @@ pub struct Target {
     pub current_ua: i32,
     /// Float voltage, in microvolts.
     pub voltage_uv: i32,
+    /// Whether a charger that reports done while `charge` is set gets a new cycle.
+    pub restart_when_done: bool,
 }
 
 /// A controllable charger.
@@ -88,7 +90,7 @@ impl Charger {
         let done =
             pchal::sysfs::read_string(self.dir.join("status")).ok().as_deref() == Some("Full");
         let restart_due = self.last_restart.is_none_or(|at| at.elapsed() >= RESTART_INTERVAL);
-        if voltage_raised || (done && restart_due) {
+        if voltage_raised || (done && target.restart_when_done && restart_due) {
             info!("restarting the charge cycle (voltage raised: {voltage_raised}, done: {done})");
             self.last_restart = Some(Instant::now());
             self.write("charge_behaviour", "inhibit-charge");
@@ -139,8 +141,12 @@ mod tests {
         fs::read_to_string(dir.join(attr)).expect("read fixture").trim().to_owned()
     }
 
-    const FULL_SPEED: Target =
-        Target { charge: true, current_ua: 3_150_000, voltage_uv: 4_350_000 };
+    const FULL_SPEED: Target = Target {
+        charge: true,
+        current_ua: 3_150_000,
+        voltage_uv: 4_350_000,
+        restart_when_done: true,
+    };
 
     #[test]
     fn finds_only_a_charger_that_can_inhibit() {
@@ -161,7 +167,12 @@ mod tests {
         let root = tempfile::tempdir().expect("create temp dir");
         let dir = charger(root.path(), "[auto] inhibit-charge");
         let mut charger = Charger::find(root.path()).expect("charger found");
-        charger.apply(Target { charge: false, current_ua: 1_500_000, voltage_uv: 4_150_000 });
+        charger.apply(Target {
+            charge: false,
+            current_ua: 1_500_000,
+            voltage_uv: 4_150_000,
+            restart_when_done: true,
+        });
         assert_eq!(read(&dir, "charge_behaviour"), "inhibit-charge");
         assert_eq!(read(&dir, "constant_charge_current"), "1500000");
         assert_eq!(read(&dir, "constant_charge_voltage"), "4150000");
@@ -208,6 +219,17 @@ mod tests {
 
         fs::write(dir.join("charge_behaviour"), "[auto] inhibit-charge\n").expect("write");
         charger.apply(FULL_SPEED);
+        assert_eq!(read(&dir, "charge_behaviour"), "[auto] inhibit-charge");
+    }
+
+    #[test]
+    fn a_done_charger_stays_done_when_no_restart_is_wanted() {
+        let root = tempfile::tempdir().expect("create temp dir");
+        let dir = charger(root.path(), "[auto] inhibit-charge");
+        fs::write(dir.join("status"), "Full\n").expect("write");
+        Charger::find(root.path())
+            .expect("charger found")
+            .apply(Target { restart_when_done: false, ..FULL_SPEED });
         assert_eq!(read(&dir, "charge_behaviour"), "[auto] inhibit-charge");
     }
 }

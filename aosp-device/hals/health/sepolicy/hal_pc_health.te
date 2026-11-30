@@ -10,7 +10,9 @@ allow hal_pc_health sysfs:lnk_file read;
 
 # Charge policy (docs/gts7l-charge-policy.md): drives the charger's charge_behaviour,
 # constant_charge_current and constant_charge_voltage, reads whether the product turns it
-# on and its debug overrides, and publishes its state.
+# on, the user's limit and its debug overrides, and publishes its state.
 allow hal_pc_health sysfs_batteryinfo:file w_file_perms;
 get_prop(hal_pc_health, vendor_charge_policy_prop)
 set_prop(hal_pc_health, vendor_charge_policy_prop)
+# charge_limit_prop is system_ext's (sepolicy-system_ext).
+get_prop(hal_pc_health, charge_limit_prop)

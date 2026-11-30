@@ -1,0 +1,2 @@
+# Settings > Desktop (HyprSettings, a platform app) sets the user's charge limit.
+set_prop(platform_app, charge_limit_prop)

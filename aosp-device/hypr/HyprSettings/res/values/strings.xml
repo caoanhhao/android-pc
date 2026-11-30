@@ -42,10 +42,23 @@
     <string name="terminal">Terminal app (package)</string>
     <string name="file_manager">File manager app (package)</string>
 
+    <string name="cat_battery">Battery</string>
+    <string name="battery_protect">Protect battery</string>
+    <string name="battery_protect_summary">Stop charging at the maximum below to make the battery last longer. Charging still slows down or stops when the battery is too hot or too cold.</string>
+    <string name="battery_limit">Maximum charge</string>
+
     <string name="reset">Reset to init.lua</string>
     <string name="reset_summary">Forget every setting changed here</string>
     <string name="reset_done">Desktop settings reset to init.lua</string>
 
+    <string-array name="battery_limit_entries">
+        <item>85 %</item>
+        <item>95 %</item>
+    </string-array>
+    <string-array name="battery_limit_values">
+        <item>85</item>
+        <item>95</item>
+    </string-array>
     <string-array name="layout_entries">
         <item>Dwindle (binary splits)</item>
         <item>Master and stack</item>
