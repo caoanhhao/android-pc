@@ -2077,6 +2077,10 @@ LL/SC atomics. Only the game triggered it.
 those three steps had reset every run before. It turns off GMEM binning, LRZ and UBWC in Turnip
 and costs GPU speed.
 
+With the workaround the game played for 15 min, then the GPU hung: an a6xx `gpu fault`, a
+hangcheck recover, `VK_ERROR_DEVICE_LOST`, and the game aborted. The tablet did not reset. The
+devcoredump is kept in `out/gts7l/wwm-crash-2154/`.
+
 Result on kernel #54 (`images-clean`: the committed branch, 39-bit VA, the patches above) with
 this property: Where Winds Meet plays at high graphics settings (user-confirmed, 2026-11-28).
 
