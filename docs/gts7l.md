@@ -1281,9 +1281,10 @@ networks ("20/40 MHz operation not permitted ... based on overlapping BSSes") an
 20 MHz, as 802.11 requires; at 20 MHz, MCS 15 (130 Mbit/s PHY) is the ceiling. 5 GHz never
 came up because the default 5 GHz channel is 36: the host's AX211 (iwlwifi, self-managed
 regulatory domain VN from its firmware) marks 36-48 "no IR" (an AP there only next to a
-station link on the same channel), while 149-161 allow an AP. The host now runs
-`/etc/create_ap.conf` with `COUNTRY=VN`, `FREQ_BAND=5`, `CHANNEL=149`, `VHT_CHWIDTH=80`
-(backup: `/etc/create_ap.conf.bak-20261126`): channel 149, 80 MHz (centre 5775 MHz,
+station link on the same channel), while 149-161 allow an AP. For the test the host ran
+`/etc/create_ap.conf` with `COUNTRY=VN`, `FREQ_BAND=5`, `CHANNEL=149`, `VHT_CHWIDTH=80`; the
+user's own 2.4 GHz configuration was restored afterwards (it is a deliberate custom setup), so
+those four lines are the recipe, not the host's state: channel 149, 80 MHz (centre 5775 MHz,
 channels 149-161, 5735-5815 MHz), inside Vietnam's 5725-5850 MHz band and the VN rules of
 both radios, at the radios' default power (22 dBm on the AX211). The tablet joined it with
 no change: VHT-MCS 9, 2 streams, 780 Mbit/s PHY; iperf3 538 Mbit/s host to tablet, 502
