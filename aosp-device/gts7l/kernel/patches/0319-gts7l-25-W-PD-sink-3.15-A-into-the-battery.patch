@@ -1,0 +1,106 @@
+From 32d5809242229243aaab3e3e29a7b01414d85ca4 Mon Sep 17 00:00:00 2001
+From: caoanhhao <caoanhhao2@gmail.com>
+Date: Mon, 30 Nov 2026 11:43:57 +0700
+Subject: [PATCH] gts7l: 25 W PD sink, 3.15 A into the battery
+
+Take up to 25 W from a fixed PDO of at most 9 V (9 V 2.78 A) instead
+of stock's 15 W pd_charging_charge_power, and charge the battery at the
+charger's 3.15 A maximum (stock's max_charging_current). Stock is faster
+than 15 W only through the PCA9468 direct charger on PPS, which is not
+driven here; this is the step up that the MAX77705 buck alone can do.
+Nothing lowers the current with temperature yet.
+---
+ .../boot/dts/qcom/sm8250-samsung-gts7l.dts    |  9 ++++---
+ drivers/usb/typec/max77705_usbc.c             | 25 ++++++++++++-------
+ 2 files changed, 21 insertions(+), 13 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7l.dts b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7l.dts
+index d360ed5a7..8337514fd 100644
+--- a/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7l.dts
++++ b/arch/arm64/boot/dts/qcom/sm8250-samsung-gts7l.dts
+@@ -44,9 +44,10 @@ aliases {
+ 	/*
+ 	 * TODO(S1): gts7l battery (8000 mAh nominal) and stock limits from the
+ 	 * stock DTB; S7+ values below except the capacity and the charge
+-	 * current: 2.5 A, on trial. Stock charges at 2.1 A by default
+-	 * (default_charging_current) and goes up to 3.15 A only with its
+-	 * temperature steps, which nothing does here.
++	 * current: 3.15 A, the charger's maximum and stock's
++	 * max_charging_current. Stock charges at 2.1 A by default
++	 * (default_charging_current) and lowers the current with its
++	 * temperature steps, which nothing does here yet.
+ 	 */
+ 	battery: battery {
+ 		compatible = "simple-battery";
+@@ -55,7 +56,7 @@ battery: battery {
+ 		over-voltage-threshold-microvolt = <4500000>;
+ 		charge-full-design-microamp-hours = <8000000>;
+ 		constant-charge-voltage-max-microvolt = <4350000>;
+-		constant-charge-current-max-microamp = <2500000>;
++		constant-charge-current-max-microamp = <3150000>;
+ 	};
+ 
+ 	qca6390_pmu: qca6390-pmu {
+diff --git a/drivers/usb/typec/max77705_usbc.c b/drivers/usb/typec/max77705_usbc.c
+index e1e85351d..65097a8cf 100644
+--- a/drivers/usb/typec/max77705_usbc.c
++++ b/drivers/usb/typec/max77705_usbc.c
+@@ -10,7 +10,7 @@
+  *
+  * This driver reports the port to the typec class, switches the USB data
+  * role, sources VBUS through the charger's OTG regulator when a sink is
+- * attached, and as a sink selects a fixed PDO of at most 9 V and 15 W,
++ * attached, and as a sink selects a fixed PDO of at most 9 V and 25 W,
+  * sequencing the charger input current limit around the request.
+  *
+  * The protocol is taken from the Samsung vendor driver; references of the
+@@ -202,13 +202,18 @@ static const struct max77705_vdm_req max77705_vdm_reqs[] = {
+ #define MAX77705_CMD_POLL_US		5000
+ 
+ /*
+- * Sink policy, ADR-003: stock's battery,max_input_voltage (9 V),
+- * battery,max_input_current (3 A) and battery,pd_charging_charge_power
+- * (15 W). Fixed PDOs only; never an APDO.
++ * Sink policy, ADR-003: stock's battery,max_input_voltage (9 V) and
++ * battery,max_input_current (3 A). Fixed PDOs only; never an APDO.
++ *
++ * Power: 25 W, above stock's battery,pd_charging_charge_power (15 W).
++ * Stock charges faster than 15 W only through the PCA9468 direct charger
++ * on a PPS source, which we do not drive; 25 W through the MAX77705 buck
++ * (9 V 2.78 A in, at most 3.15 A into the battery) is the step up that
++ * needs no new hardware support.
+  */
+ #define MAX77705_PD_MAX_MV		9000
+ #define MAX77705_PD_MAX_MA		3000
+-#define MAX77705_PD_MAX_MW		14850	/* gts7xl: 9 V 1.65 A, as stock charges */
++#define MAX77705_PD_MAX_MW		25000
+ /* power difference below which PDOs count as equal */
+ #define MAX77705_PD_MW_SLACK		100
+ 
+@@ -820,8 +825,9 @@ static void max77705_usbc_rp_ilim(struct max77705_usbc *u)
+ 	switch (max77705_usbc_opmode(u->cc_status0)) {
+ 	case TYPEC_PWR_MODE_3_0A:
+ 		/*
+-		 * 3 A like stock (rp_current_rp3). 14850 mW / 5 V = 2.97 A
+-		 * reads back as 2.975 A, which set_ilim() cannot step under.
++		 * 3 A like stock (rp_current_rp3); a target off the 25 mA
++		 * steps reads back above itself and set_ilim() cannot step
++		 * under it.
+ 		 */
+ 		ua = MAX77705_PD_MAX_MA * 1000;
+ 		break;
+@@ -1065,8 +1071,9 @@ static unsigned int max77705_usbc_best_pos(struct max77705_usbc *u)
+ 		mv = pdo_fixed_voltage(pdo);
+ 		mw = mv * (max77705_pdo_ilim_ua(pdo) / 1000) / 1000;
+ 		/*
+-		 * Under the power cap 5 V 3 A and 9 V 1.66 A are the same
+-		 * 15 W; prefer the higher voltage (less current in the cable),
++		 * Under the power cap two PDOs can give the same power
++		 * (5 V 3 A and 9 V 1.66 A under 15 W); prefer the higher
++		 * voltage (less current in the cable),
+ 		 * as stock does, instead of losing it to rounding.
+ 		 */
+ 		if (mw > best_mw + MAX77705_PD_MW_SLACK ||
+-- 
+2.56.1
+

@@ -2246,6 +2246,15 @@ Patch 0318: on Rp 3.0 A the input target is 3 A, like stock's `rp_current_rp3`. 
 gave 2.97 A, which the charger reads back as 2.975 A (25 mA steps). `set_ilim()` could never
 step under it and logged "cannot set the Rp input limit" on every CC update.
 
+Patch 0319, 25 W (kernel #64, `boot` written over Wi-Fi adb, 2026-11-30 11:46): the sink takes
+up to 25 W from a fixed PDO of at most 9 V, above stock's 15 W `pd_charging_charge_power`, and
+the battery charges at up to 3.15 A, the charger's maximum and stock's `max_charging_current`.
+On the Xiaomi charger: PDO 2, 9 V 3 A, input limit 2.775 A, and the battery averages +2.82 A
+(2.61-2.85 A over 3 min, 41-43%, screen on), against +2.5 A at 15 W and +0.9 A before patch
+0316. Battery temperature went from 38.6 to 39.5 C. Nothing lowers the current when the battery
+is hot yet (stock's `swelling_*` steps), so keep an eye on it. 40 W and more needs the PCA9468
+direct charger on a PPS source (not done).
+
 Measuring without a USB cable: adb runs over Wi-Fi on the tablet's `wlan0` address, port 5555
 (`service.adb.tcp.port`; 192.168.240.x is Waydroid, not the tablet). A logger,
 `/data/local/tmp/chglog.sh` started with `setsid nohup` from root adb, appends the supplies'
