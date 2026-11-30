@@ -1,0 +1,164 @@
+From 105535732160a7642b773f45e081eedc9f3e0526 Mon Sep 17 00:00:00 2001
+From: caoanhhao <caoanhhao2@gmail.com>
+Date: Mon, 30 Nov 2026 17:08:19 +0700
+Subject: [PATCH] power: supply: max77705: charge behaviour and a writable
+ charge voltage
+
+User space that holds the battery at a level (a charge limit) or lowers
+the float voltage when the battery is hot needs two controls the driver
+lacked:
+
+- charge_behaviour: auto keeps the mode at buck + charger; inhibit-charge
+  clears the charger bit, so the buck keeps running the system from the
+  input and the battery only makes up what the input cannot give. The
+  OTG boost bits are left alone. status reads Not charging while a
+  charger is online and charging is inhibited.
+- constant_charge_voltage is writable, clamped to 4.0 V..the battery's
+  constant-charge-voltage-max (else voltage-max-design).
+
+caoanhhao used AI to code
+---
+ drivers/power/supply/max77705_charger.c | 78 ++++++++++++++++++++++++-
+ 1 file changed, 77 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/power/supply/max77705_charger.c b/drivers/power/supply/max77705_charger.c
+index b86ca50ba..a8c9a3b72 100644
+--- a/drivers/power/supply/max77705_charger.c
++++ b/drivers/power/supply/max77705_charger.c
+@@ -39,6 +39,7 @@ static enum power_supply_property max77705_charger_props[] = {
+ 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
+ 	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
+ 	POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT,
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+ };
+ 
+ static irqreturn_t max77705_aicl_irq(int irq, void *irq_drv_data)
+@@ -283,7 +284,8 @@ static int max77705_get_charge_type(struct max77705_charger_data *chg, int *val)
+ static int max77705_get_status(struct max77705_charger_data *chg, int *val)
+ {
+ 	struct regmap *regmap = chg->regmap;
+-	unsigned int reg_data, chg_en;
++	unsigned int reg_data, chg_en, mode;
++	int online = 0;
+ 
+ 	regmap_field_read(chg->rfield[MAX77705_CHG_EN], &chg_en);
+ 	if (!chg_en) {
+@@ -291,6 +293,17 @@ static int max77705_get_status(struct max77705_charger_data *chg, int *val)
+ 		return 0;
+ 	}
+ 
++	/*
++	 * Charging inhibited (buck on, charger off): the input runs the
++	 * system and the battery only makes up what the input cannot give.
++	 */
++	regmap_field_read(chg->rfield[MAX77705_MODE], &mode);
++	max77705_get_online(regmap, &online);
++	if (online && !(mode & MAX77705_CHG_MASK)) {
++		*val = POWER_SUPPLY_STATUS_NOT_CHARGING;
++		return 0;
++	}
++
+ 	regmap_read(regmap, MAX77705_CHG_REG_DETAILS_01, &reg_data);
+ 	reg_data &= MAX77705_CHG_DTLS;
+ 
+@@ -470,6 +483,57 @@ static int max77705_get_float_voltage(struct max77705_charger_data *chg,
+ 	return 0;
+ }
+ 
++/*
++ * Charge behaviour: auto charges (mode buck + charger), inhibit-charge keeps
++ * the buck running from the input with the charger off, so a power supply
++ * user space wants to hold at a level runs the system from the charger. Only
++ * the charger bit changes; the OTG boost bits are kept.
++ */
++static int max77705_get_charge_behaviour(struct max77705_charger_data *chg, int *val)
++{
++	unsigned int mode;
++	int err;
++
++	err = regmap_field_read(chg->rfield[MAX77705_MODE], &mode);
++	if (err)
++		return err;
++
++	*val = mode & MAX77705_CHG_MASK ? POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
++					   POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE;
++	return 0;
++}
++
++static int max77705_set_charge_behaviour(struct max77705_charger_data *chg, int val)
++{
++	unsigned int mode;
++
++	switch (val) {
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
++		mode = MAX77705_CHG_MASK;
++		break;
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++		mode = 0;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	return regmap_field_update_bits(chg->rfield[MAX77705_MODE], MAX77705_CHG_MASK, mode);
++}
++
++/* The float voltage, from 4.0 V up to the battery's maximum. */
++static int max77705_set_charge_voltage(struct max77705_charger_data *chg, int uv)
++{
++	int max_uv = chg->bat_info->constant_charge_voltage_max_uv;
++
++	if (max_uv <= 0)
++		max_uv = chg->bat_info->voltage_max_design_uv;
++	if (max_uv <= 0)
++		max_uv = 4200000;
++
++	return max77705_set_float_voltage(chg, clamp(uv, 4000000, max_uv));
++}
++
+ static int max77705_chg_get_property(struct power_supply *psy,
+ 					enum power_supply_property psp,
+ 					union power_supply_propval *val)
+@@ -494,6 +558,8 @@ static int max77705_chg_get_property(struct power_supply *psy,
+ 		return max77705_get_charge_current(chg, &val->intval);
+ 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
+ 		return max77705_get_float_voltage(chg, &val->intval);
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		return max77705_get_charge_behaviour(chg, &val->intval);
+ 	case POWER_SUPPLY_PROP_VOLTAGE_MAX_DESIGN:
+ 		val->intval = chg->bat_info->voltage_max_design_uv;
+ 		break;
+@@ -531,6 +597,12 @@ static int max77705_set_property(struct power_supply *psy,
+ 					   MAX77705_CURRENT_CHGIN_STEP,
+ 					   val->intval);
+ 		break;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
++		err = max77705_set_charge_voltage(chg, val->intval);
++		break;
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		err = max77705_set_charge_behaviour(chg, val->intval);
++		break;
+ 	default:
+ 		err = -EINVAL;
+ 	}
+@@ -544,6 +616,8 @@ static int max77705_property_is_writeable(struct power_supply *psy,
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
+ 	case POWER_SUPPLY_PROP_INPUT_CURRENT_LIMIT:
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+ 		return true;
+ 	default:
+ 		return false;
+@@ -556,6 +630,8 @@ static const struct power_supply_desc max77705_charger_psy_desc = {
+ 	.properties = max77705_charger_props,
+ 	.property_is_writeable = max77705_property_is_writeable,
+ 	.num_properties = ARRAY_SIZE(max77705_charger_props),
++	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE),
+ 	.get_property = max77705_chg_get_property,
+ 	.set_property = max77705_set_property,
+ };
+-- 
+2.56.1
+

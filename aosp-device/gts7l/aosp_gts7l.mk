@@ -35,6 +35,9 @@ PRODUCT_VENDOR_PROPERTIES += \
 # Cuttlefish switches and PC-only files, so it is never read here.
 include $(GTS7L_DEVICE_DIR)/hals.mk
 $(foreach hal,$(GTS7L_HALS),$(eval include $(PC_DEVICE_DIR)/hals/$(hal)/hal.mk))
+# Battery protection while charging in the health HAL: thermal steps, hold at 95 %, resume
+# at 90 % (docs/gts7l-charge-policy.md).
+PRODUCT_VENDOR_PROPERTIES += ro.vendor.charge_policy.enable=true
 
 # Desktop mode, tablet variant: freeform desktop on the panel, rotation allowed.
 PC_DESKTOP_VARIANT := tablet

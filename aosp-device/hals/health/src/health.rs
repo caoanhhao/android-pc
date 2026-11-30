@@ -1,7 +1,7 @@
 //! The IHealth implementation over [`crate::supply`].
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use android_hardware_health::aidl::android::hardware::health::{
     BatteryCapacityLevel::BatteryCapacityLevel,
@@ -19,15 +19,30 @@ use android_hardware_health::aidl::android::hardware::health::{
     StorageInfo::StorageInfo,
 };
 use binder::{ExceptionCode, Interface, Status, Strong};
-use log::{debug, info};
+use log::{debug, info, warn};
 use pchal::Callbacks;
 
+use crate::charger::{Charger, Target};
+use crate::policy::{Config, Decision, Policy, Reading, Report};
+use crate::props;
 use crate::supply::{Battery, BatteryHealth, CapacityLevel, ChargeStatus, Snapshot};
 
 /// Level reported when there is no battery. Android treats a battery-less device as
 /// plugged in, so nothing reacts to the level, but apps that show it see "full" rather
 /// than an alarming 0 %.
 const NO_BATTERY_LEVEL: i32 = 100;
+
+/// Turns the battery protection charge policy on (set by the gts7l product).
+const POLICY_ENABLE_PROP: &str = "ro.vendor.charge_policy.enable";
+/// The policy's state, `phase/zone/charge|hold`, for logs and tests.
+const POLICY_STATE_PROP: &str = "vendor.charge_policy.state";
+/// Debug overrides of the level and temperature (tenths of a degree Celsius) the policy
+/// sees; only root can set them. What Android is told stays the real reading.
+const POLICY_LEVEL_OVERRIDE_PROP: &str = "vendor.charge_policy.debug.level";
+const POLICY_TEMP_OVERRIDE_PROP: &str = "vendor.charge_policy.debug.temp";
+/// Battery current above which the policy, while charging, reports Charging over the
+/// gauge's early Full.
+const CHARGING_MIN_UA: i32 = 50_000;
 
 /// The health HAL. Cloning shares the same state, so the uevent thread can hold a copy.
 #[derive(Debug, Clone)]
@@ -39,6 +54,7 @@ pub struct Health {
 struct Inner {
     class_dir: PathBuf,
     callbacks: Callbacks<dyn IHealthInfoCallback>,
+    charge_control: Option<Mutex<ChargeControl>>,
 }
 
 impl Interface for Health {}
@@ -47,14 +63,46 @@ impl Health {
     /// Serves the power supplies in `class_dir` (normally `/sys/class/power_supply`).
     pub fn new(class_dir: &Path) -> Self {
         let health = Self {
-            inner: Arc::new(Inner { class_dir: class_dir.to_owned(), callbacks: Callbacks::new() }),
+            inner: Arc::new(Inner {
+                class_dir: class_dir.to_owned(),
+                callbacks: Callbacks::new(),
+                charge_control: ChargeControl::new(class_dir).map(Mutex::new),
+            }),
         };
         info!("{}", describe(&health.snapshot()));
         health
     }
 
+    /// Whether the charge policy runs, so its readings need a faster poll.
+    pub fn has_charge_policy(&self) -> bool {
+        self.inner.charge_control.is_some()
+    }
+
+    /// Reads the supplies and runs the charge policy on them.
     fn snapshot(&self) -> Snapshot {
-        Snapshot::read(&self.inner.class_dir)
+        let mut snapshot = Snapshot::read(&self.inner.class_dir);
+        if let Some(control) = &self.inner.charge_control {
+            control.lock().unwrap_or_else(PoisonError::into_inner).apply(&mut snapshot);
+        }
+        snapshot
+    }
+
+    /// Runs the charge policy on a fresh reading (temperature and level change without
+    /// uevents) and tells the clients when its decision changed: at once, and once more a
+    /// tick later, when the battery current shows what the charger now does.
+    pub fn tick(&self) {
+        let Some(control) = &self.inner.charge_control else {
+            return;
+        };
+        let mut snapshot = Snapshot::read(&self.inner.class_dir);
+        let due = {
+            let mut control = control.lock().unwrap_or_else(PoisonError::into_inner);
+            control.apply(&mut snapshot);
+            control.take_update()
+        };
+        if due {
+            self.notify();
+        }
     }
 
     /// Whether the machine has a battery, so the state changes without uevents too.
@@ -148,6 +196,104 @@ impl IHealth for Health {
     fn getHingeInfo(&self) -> binder::Result<Vec<HingeInfo>> {
         Err(unsupported())
     }
+}
+
+/// The battery protection policy and the charger it drives.
+#[derive(Debug)]
+struct ChargeControl {
+    policy: Policy,
+    charger: Charger,
+    last: Option<Decision>,
+    /// Ticks that still owe the clients an update after a decision change.
+    updates_due: u8,
+}
+
+impl ChargeControl {
+    /// The policy, if the product turns it on and a charger can be driven.
+    fn new(class_dir: &Path) -> Option<Self> {
+        if !props::read_bool(POLICY_ENABLE_PROP, false) {
+            return None;
+        }
+        let Some(charger) = Charger::find(class_dir) else {
+            warn!("charge policy: no charger with charge_behaviour inhibit-charge");
+            return None;
+        };
+        info!("charge policy on {}", charger.name());
+        Some(Self { policy: Policy::new(Config::gts7l()), charger, last: None, updates_due: 0 })
+    }
+
+    /// Whether this tick owes the clients an update.
+    fn take_update(&mut self) -> bool {
+        let due = self.updates_due > 0;
+        self.updates_due = self.updates_due.saturating_sub(1);
+        due
+    }
+
+    /// Runs the policy, brings the charger in line, and reports the battery the way the
+    /// policy says.
+    fn apply(&mut self, snapshot: &mut Snapshot) {
+        let plugged = snapshot.ac_online || snapshot.usb_online || snapshot.wireless_online;
+        let Some(battery) = snapshot.battery.as_mut() else {
+            return;
+        };
+        let reading = Reading {
+            plugged,
+            level: override_prop(POLICY_LEVEL_OVERRIDE_PROP).unwrap_or(battery.level),
+            temp_tenths_c: override_prop(POLICY_TEMP_OVERRIDE_PROP)
+                .unwrap_or(battery.temp_tenths_c),
+        };
+        let decision = self.policy.update(reading);
+        self.charger.apply(Target {
+            charge: decision.charge,
+            current_ua: decision.current_ua,
+            voltage_uv: decision.voltage_uv,
+        });
+        match decision.report {
+            // max17042 reads Full whenever RepCap is within a few mAh of FullCAP, which on
+            // this pack is from about 94 %, also while the charger still pushes 1.4 A in.
+            Report::AsIs
+                if decision.charge
+                    && battery.status == ChargeStatus::Full
+                    && battery.current_now_ua > CHARGING_MIN_UA =>
+            {
+                battery.status = ChargeStatus::Charging;
+            }
+            Report::AsIs => {}
+            Report::Full => battery.status = ChargeStatus::Full,
+            Report::TooCold => {
+                battery.status = ChargeStatus::NotCharging;
+                battery.health = BatteryHealth::Cold;
+            }
+            Report::TooHot => {
+                battery.status = ChargeStatus::NotCharging;
+                battery.health = BatteryHealth::Overheat;
+            }
+        }
+
+        if self.last == Some(decision) {
+            return;
+        }
+        info!(
+            "charge policy: {decision} (level {}%, {}.{} C, battery {} mA)",
+            reading.level,
+            reading.temp_tenths_c / 10,
+            (reading.temp_tenths_c % 10).abs(),
+            battery.current_now_ua / 1000,
+        );
+        let state = format!(
+            "{:?}/{:?}/{}",
+            decision.phase,
+            decision.zone,
+            if decision.charge { "charge" } else { "hold" }
+        );
+        props::write(POLICY_STATE_PROP, &state.to_lowercase());
+        self.last = Some(decision);
+        self.updates_due = 2;
+    }
+}
+
+fn override_prop(name: &str) -> Option<i32> {
+    props::read(name)?.trim().parse().ok()
 }
 
 fn unsupported() -> Status {

@@ -1,0 +1,3 @@
+# ro.vendor.charge_policy.enable turns the charge policy on; vendor.charge_policy.state is
+# its state, vendor.charge_policy.debug.* are root-only test overrides.
+vendor_internal_prop(vendor_charge_policy_prop)

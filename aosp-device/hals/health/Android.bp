@@ -6,7 +6,10 @@ rust_defaults {
     name: "android.hardware.health-service.pc_defaults",
     defaults: ["pc_hal_defaults"],
     srcs: ["src/main.rs"],
-    rustlibs: ["android.hardware.health-V5-rust"],
+    rustlibs: [
+        "android.hardware.health-V5-rust",
+        "librustutils",
+    ],
 }
 
 rust_binary {
@@ -38,6 +41,33 @@ rust_test_host {
     name: "android.hardware.health-service.pc_supply_test",
     crate_name: "supply",
     srcs: ["src/supply.rs"],
+    edition: "2021",
+    rustlibs: [
+        "liblog_rust",
+        "libpchal",
+        "libtempfile",
+    ],
+    test_options: {
+        unit_test: true,
+    },
+}
+
+// The charge policy's state machine alone, on the host.
+rust_test_host {
+    name: "android.hardware.health-service.pc_policy_test",
+    crate_name: "policy",
+    srcs: ["src/policy.rs"],
+    edition: "2021",
+    test_options: {
+        unit_test: true,
+    },
+}
+
+// The charger control over a fake sysfs, on the host.
+rust_test_host {
+    name: "android.hardware.health-service.pc_charger_test",
+    crate_name: "charger",
+    srcs: ["src/charger.rs"],
     edition: "2021",
     rustlibs: [
         "liblog_rust",

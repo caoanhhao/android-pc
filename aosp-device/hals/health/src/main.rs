@@ -2,7 +2,10 @@
 //! from `/sys/class/power_supply`; a desktop with none of them is reported as on mains
 //! with no battery.
 
+mod charger;
 mod health;
+mod policy;
+mod props;
 mod supply;
 
 use std::path::Path;
@@ -23,6 +26,8 @@ const POWER_SUPPLY_DIR: &str = "/sys/class/power_supply";
 /// How often a battery's level and current are re-read when no uevent arrives (the
 /// interval healthd uses while the screen is on).
 const BATTERY_POLL: Duration = Duration::from_secs(60);
+/// How often the charge policy re-reads the battery temperature and level.
+const POLICY_POLL: Duration = Duration::from_secs(15);
 
 fn main() -> ExitCode {
     pchal::init_logging(LOG_TAG);
@@ -30,6 +35,9 @@ fn main() -> ExitCode {
     let health = Health::new(Path::new(POWER_SUPPLY_DIR));
     spawn_uevent_listener(health.clone());
     spawn_battery_poller(health.clone());
+    if health.has_charge_policy() {
+        spawn_policy_poller(health.clone());
+    }
 
     let binder = BnHealth::new_binder(health, BinderFeatures::default());
     let service = Service::new(Health::get_descriptor(), "default").extra_threads(1);
@@ -74,5 +82,16 @@ fn spawn_battery_poller(health: Health) {
     });
     if let Err(err) = spawned {
         error!("cannot start the poll thread: {err}");
+    }
+}
+
+/// The charge policy follows the battery temperature, which changes without uevents.
+fn spawn_policy_poller(health: Health) {
+    let spawned = thread::Builder::new().name("policy".into()).spawn(move || loop {
+        thread::sleep(POLICY_POLL);
+        health.tick();
+    });
+    if let Err(err) = spawned {
+        error!("cannot start the policy thread: {err}");
     }
 }
