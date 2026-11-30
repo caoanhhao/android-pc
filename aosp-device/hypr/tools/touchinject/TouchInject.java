@@ -18,6 +18,8 @@ import java.lang.reflect.Method;
  *   swipe N X Y DX DY MS        N fingers 120 px apart, starting at (X, Y), moving by (DX, DY)
  *   pinch CX CY R0 R1 MS        two fingers on a horizontal line around (CX, CY), from R0 to R1
  *   hold X Y MS [X2 Y2 MS2]     one finger held still for MS, then optionally dragged to (X2, Y2)
+ *   swipehold X Y X2 Y2 MS HOLD one finger dragged from (X, Y) to (X2, Y2) over MS, held still
+ *                               there for HOLD, then lifted (Android's swipe-and-hold for recents)
  *   tap X Y
  *   keys STEP...                key presses with modifiers held across them (Phase E4: ALT held
  *                               while Tab is pressed again, which `input` cannot do). A step is
@@ -66,6 +68,10 @@ public final class TouchInject {
                 gesture(from, to, ms, args.length > 6 ? Long.parseLong(args[6]) : 0);
                 break;
             }
+            case "swipehold":
+                gesture(new float[][] {{f(args[1]), f(args[2])}}, new float[][] {{f(args[3]), f(args[4])}},
+                        0, Long.parseLong(args[5]), Long.parseLong(args[6]));
+                break;
             case "tap":
                 gesture(new float[][] {{f(args[1]), f(args[2])}},
                         new float[][] {{f(args[1]), f(args[2])}}, 50, 0);
@@ -84,8 +90,16 @@ public final class TouchInject {
         }
     }
 
-    /** Fingers go down one after another, hold [hold] ms, move over [ms] ms, then lift. */
     private static void gesture(float[][] from, float[][] to, long hold, long ms)
+            throws Exception {
+        gesture(from, to, hold, ms, 0);
+    }
+
+    /**
+     * Fingers go down one after another, hold [hold] ms, move over [ms] ms, hold still [tail]
+     * ms, then lift.
+     */
+    private static void gesture(float[][] from, float[][] to, long hold, long ms, long tail)
             throws Exception {
         int n = from.length;
         long down = SystemClock.uptimeMillis();
@@ -111,6 +125,11 @@ public final class TouchInject {
             }
             inject(down, MotionEvent.ACTION_MOVE, at, n);
             Thread.sleep(16);
+        }
+        end = SystemClock.uptimeMillis() + tail;
+        while (SystemClock.uptimeMillis() < end) {
+            Thread.sleep(16);
+            inject(down, MotionEvent.ACTION_MOVE, at, n);
         }
         for (int i = n - 1; i > 0; i--) {
             inject(down, MotionEvent.ACTION_POINTER_UP | (i << MotionEvent.ACTION_POINTER_INDEX_SHIFT),

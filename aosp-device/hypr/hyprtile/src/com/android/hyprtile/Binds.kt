@@ -140,7 +140,7 @@ private val KEY_ALIASES = mapOf(
 /** The dispatchers the shell and HyprLauncher run (Hyprland's names, `lua` for Lua functions). */
 val DISPATCHERS = setOf(
     "workspace", "movetoworkspace", "movetoworkspacesilent", "movefocus", "movewindow",
-    "togglefloating", "togglesplit", "fullscreen", "killactive", "exec", "focuswindow",
+    "togglefloating", "togglesplit", "fullscreen", "killactive", "closewindow", "exec", "focuswindow",
     "resizeactive", "launcher", "overview", "hyprexpo:expo", "lua",
     "notifications", "quicksettings", "back", "bar",
     "pin", "setfloating", "settiled", "moveactive",

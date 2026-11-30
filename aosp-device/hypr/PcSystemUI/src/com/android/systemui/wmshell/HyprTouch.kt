@@ -10,6 +10,7 @@ import android.hardware.input.InputManager
 import android.os.Bundle
 import android.os.Looper
 import android.os.RemoteException
+import android.os.SystemClock
 import android.os.SystemProperties
 import android.util.Log
 import android.view.Display.DEFAULT_DISPLAY
@@ -36,8 +37,9 @@ import kotlin.math.hypot
 /**
  * Touch gestures in the style of HarmonyOS's PC mode (Phase D6, docs/hypr-desktop.md):
  *
- * - edge swipes as on phones (bottom: overview, left/right: back to the window at that edge,
- *   top: notifications, its right third: quick settings), skipped where apps asked for the
+ * - edge swipes as on phones (bottom: as Android's gesture navigation, a swipe that pauses or
+ *   ends slowly opens the overview and a quick flick the app launcher; left/right: back to the
+ *   window at that edge, top: notifications, its right third: quick settings), skipped where apps asked for the
  *   edge (system gesture exclusion); the mouse does the same with the left button pressed on
  *   the screen's outermost pixels and dragged inward;
  * - three-finger swipes (sideways: workspace, up: app launcher) and, on the wallpaper or the
@@ -86,7 +88,13 @@ class HyprTouch(
     private var taken = false
     /** A left-button mouse drag from a screen edge is being followed. */
     private var mouseEdge = false
+    /** The armed bottom edge swipe took the pointers (its gesture is not decided yet). */
+    private var pilfered = false
     private val holdRunnable = Runnable { onHold() }
+    /** An armed bottom edge swipe holding still: the overview without waiting for the release. */
+    private val pauseRunnable = Runnable {
+        if (!taken) recognizer.poll(SystemClock.uptimeMillis())?.let { fire(it) }
+    }
 
     private val exclusionListener = object : ISystemGestureExclusionListener.Stub() {
         override fun onSystemGestureExclusionChanged(
@@ -220,10 +228,13 @@ class HyprTouch(
                 }
                 val points = HashMap<Int, Pair<Float, Float>>()
                 for (i in 0 until e.pointerCount) points[e.getPointerId(i)] = raw(e, i)
-                val names = recognizer.move(points, now) ?: return
+                val names = recognizer.move(points, now) ?: return onArmed()
                 fire(names)
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!taken && e.actionMasked == MotionEvent.ACTION_UP) {
+                    recognizer.up(now)?.let { fire(it) }
+                }
                 val task = holding
                 if (task != null) {
                     holding = null
@@ -266,11 +277,37 @@ class HyprTouch(
             MotionEvent.ACTION_MOVE -> {
                 if (!mouseEdge || taken) return
                 val names = recognizer.move(mapOf(e.getPointerId(0) to (e.rawX to e.rawY)), e.eventTime)
-                    ?: return
+                    ?: return onArmed()
                 fire(names)
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> mouseEdge = false
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (mouseEdge && !taken && e.actionMasked == MotionEvent.ACTION_UP) {
+                    recognizer.up(e.eventTime)?.let { fire(it) }
+                }
+                mainExecutor.removeCallbacks(pauseRunnable)
+                pilfered = false
+                mouseEdge = false
+            }
         }
+    }
+
+    /**
+     * A bottom edge swipe is armed: it is a gesture, only which one waits for a pause or the
+     * release, so the app gets its cancel now (when one of the two is bound). Every move
+     * restarts the wait for the pause.
+     */
+    private fun onArmed() {
+        if (!recognizer.armed || taken) return
+        if (!pilfered) {
+            val binds = gestureBinds()
+            if ("EDGE_BOTTOM" !in binds && "EDGE_BOTTOM_FLICK" !in binds) return
+            if (context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return
+            pilfered = true
+            cancelHold()
+            monitor?.pilferPointers()
+        }
+        mainExecutor.removeCallbacks(pauseRunnable)
+        mainExecutor.executeDelayed(pauseRunnable, recognizer.config.pause)
     }
 
     /** Runs the first of [names] that has a bind. */
@@ -288,7 +325,8 @@ class HyprTouch(
             Log.d(TAG, "gesture $name: keyguard showing")
             return
         }
-        monitor?.pilferPointers()
+        mainExecutor.removeCallbacks(pauseRunnable)
+        if (!pilfered) monitor?.pilferPointers()
         Log.i(TAG, "gesture $name -> ${bind.dispatcher} ${bind.arg}")
         // Back from a side edge goes to the window at that edge, as on a phone.
         val target = if (bind.dispatcher == "back" && name.startsWith("EDGE_")) {
@@ -327,6 +365,8 @@ class HyprTouch(
 
     private fun reset() {
         cancelHold()
+        mainExecutor.removeCallbacks(pauseRunnable)
+        pilfered = false
         holding = null
         holdMoved = false
     }
@@ -352,6 +392,7 @@ class HyprTouch(
             edge = dp(EDGE_DP),
             distance = dp(DISTANCE_DP),
             slop = dp(SLOP_DP),
+            flickSpeed = dp(FLICK_DP_PER_S) / 1000f,
         )
     }
 
@@ -377,6 +418,8 @@ class HyprTouch(
         const val MODIFIERS = KeyEvent.META_SHIFT_ON or KeyEvent.META_CTRL_ON or
             KeyEvent.META_ALT_ON or KeyEvent.META_META_ON
         const val DISTANCE_DP = 72
+        /** A bottom edge swipe released faster than this (dp per second) is a flick. */
+        const val FLICK_DP_PER_S = 1000
         const val SLOP_DP = 12
         /** How far inside a window's edge its frame reaches for a finger. */
         const val FRAME_DP = 14

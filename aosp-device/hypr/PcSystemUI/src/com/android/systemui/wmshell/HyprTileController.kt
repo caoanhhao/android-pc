@@ -1063,6 +1063,11 @@ class HyprTileController(
                     shellKeyGestureHandler.ifPresent { it.quitFocusedDesktopTask() }
                 }
             }
+            // Hyprland's closewindow on a window (`taskid:N`): the overview's swipe-to-close.
+            "closewindow" -> {
+                val id = parseWindow(arg).getOrElse { return false } ?: return dispatch("killactive")
+                return dispatchOn(id, "killactive")
+            }
             "notifications" ->
                 context.getSystemService(StatusBarManager::class.java)?.expandNotificationsPanel()
             "quicksettings" ->

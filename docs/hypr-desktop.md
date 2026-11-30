@@ -1082,7 +1082,8 @@ injector (`aosp-device/hypr/tools/touchinject/`). Still no `frameworks/base` cha
   gestures there) are turned into the same binds. Without a Lua configuration the defaults
   apply. Reference: docs/hypr-lua.md, "Touch gestures".
 - **Edges as on phones** (the user, 2026-11-25; D6 first had HarmonyOS PC mode's layout, the
-  bottom edge for the launcher and the side edges for workspaces): bottom edge → overview,
+  bottom edge for the launcher and the side edges for workspaces): bottom edge → overview
+  (since 2026-11-30 a quick flick there opens the launcher, below),
   left/right edge → back, top edge → notifications, its right third → quick settings
   (HarmonyOS opens its control centre from the top right). Workspaces moved to three fingers
   sideways (left: next, right: previous, as Hyprland's swipe), the launcher to three fingers
@@ -1200,6 +1201,49 @@ Known limits:
   a window above an app that set exclusion rects subtracts its own area, so it works for
   stacked windows, but the region updates asynchronously (a gesture right after a window
   moved can see the old region).
+
+### Android-style bottom swipe and swipe-to-close
+
+The user (2026-11-30) asked for the bottom edge to behave as on Android phones: the overview
+from a swipe up, and a swipe up on an app in it to close the app.
+
+- **The bottom edge decides late, as Android's gesture navigation.** `TouchRecognizer` arms a
+  swipe from the bottom edge once the finger went 72 dp up (`HyprTouch` pilfers the pointers
+  then, so the app gets its cancel at the same point as before) and decides on the rest:
+  - the finger holds still (within the 12 dp slop) for 180 ms: `EDGE_BOTTOM` at once, before
+    the release (Android's swipe-and-hold for recents);
+  - the release, moving up faster than 1000 dp/s over the last 100 ms: `EDGE_BOTTOM_FLICK`
+    (Android's flick home), candidates `EDGE_BOTTOM_FLICK`, then `EDGE_BOTTOM`;
+  - the release, slower: `EDGE_BOTTOM` (a long or slow swipe);
+  - the finger dragged back within 36 dp of the edge: nothing (Android cancels too).
+- **Decided: the flick opens the app launcher, the hold the overview.** `EDGE_BOTTOM` keeps
+  the overview (Android's recents; existing configurations binding `gesture:edge_bottom` keep
+  their meaning) and the new `EDGE_BOTTOM_FLICK` defaults to `launcher`: Android's flick goes
+  home, and on this desktop the home screen with the apps is the launcher, while minimizing
+  every window would throw away the tiling. A configuration that unbinds
+  `gesture:edge_bottom_flick` gets `edge_bottom` for every bottom swipe. The launcher also
+  stays on three fingers up and the bar's Apps button.
+- **Not followed by the finger.** Android's recents grow out of the app under the finger; here
+  the overview is HyprLauncher's window in another process and opens when the gesture is
+  decided (as the D6 workspace swipes are discrete). The pause is short enough that it opens
+  while the finger is still moving out.
+- **The mouse** gets the same decision: a drag from the bottom row that stops or ends slowly
+  opens the overview, a fast one the launcher.
+- **Swipe-to-close in the overview.** Each window's card has a touch listener (`CardSwipe` in
+  `Overview.kt`): an upward drag past the touch slop that is more vertical than sideways
+  takes the touch from the card's click (the press is cancelled) and moves the card with the
+  finger above the other cells, fading; a drag down moves it a quarter of the way, against a
+  resistance. Let go above half the card's height (at least 48 dp) or moving up faster than
+  four times the fling velocity, the card flies off the top and the window closes; else it
+  snaps back. A tap stays the click (focus the window), a mouse drag works the same. The close
+  is a new `closewindow` dispatcher (Hyprland's, `closewindow taskid:N`) in
+  `HyprTileController`: `killactive` on that window (`dispatchOn`), so Shell's `closeTask`
+  removes the task as the window menu's Close does, and `IHyprShell.dispatch` carries it
+  (the shell's state update then rebuilds the overview without it). Lua:
+  `hl.dsp.window.close({ window = w })`.
+- **Checked** by the user (2026-11-30): the bottom swipe and swipe-to-close behave as asked.
+  Host tests: hyprtile 181 (`TouchTest.bottomEdgeFlickPauseOrSlowRelease` new), hyprlua 65.
+  `touchinject` got `swipehold X Y X2 Y2 MS HOLD` (drag, hold still, lift) for this gesture.
 
 ## Waydroid and wrap-up (D7)
 

@@ -220,7 +220,11 @@ local function namespace(name, t)
 end
 
 local window = namespace("hl.dsp.window", {
-  close = function() return dsp("killactive") end,
+  -- Another window than the focused one: Hyprland's closewindow (the overview's swipe-to-close).
+  close = function(t)
+    if t and t.window ~= nil then return dsp("closewindow", "taskid:" .. window_id(t.window, 2)) end
+    return dsp("killactive")
+  end,
   -- Hyprland's forcekillactive: force-stops the focused window's app.
   kill = function() return dsp("forcekillactive") end,
   float = function(t)

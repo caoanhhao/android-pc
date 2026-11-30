@@ -10,6 +10,7 @@ import kotlin.math.hypot
  * | Name | Gesture |
  * |---|---|
  * | `EDGE_BOTTOM`, `EDGE_TOP`, `EDGE_LEFT`, `EDGE_RIGHT` | one finger swiping in from that screen edge |
+ * | `EDGE_BOTTOM_FLICK` | a quick flick up from the bottom edge (else `EDGE_BOTTOM`); `EDGE_BOTTOM` is then a swipe that pauses or ends slowly |
  * | `EDGE_TOP_RIGHT` | from the right third of the top edge (before `EDGE_TOP` there) |
  * | `SWIPE_<N>_<DIR>` | N = 3..5 fingers swiping `UP`, `DOWN`, `LEFT` or `RIGHT`, anywhere |
  * | `PINCH_IN`, `PINCH_OUT` | two fingers on the wallpaper or the bar (not on a window) |
@@ -18,7 +19,7 @@ import kotlin.math.hypot
 object TouchGesture {
     const val PREFIX = "GESTURE:"
 
-    val EDGES = listOf("EDGE_BOTTOM", "EDGE_TOP", "EDGE_TOP_RIGHT", "EDGE_LEFT", "EDGE_RIGHT")
+    val EDGES = listOf("EDGE_BOTTOM", "EDGE_BOTTOM_FLICK", "EDGE_TOP", "EDGE_TOP_RIGHT", "EDGE_LEFT", "EDGE_RIGHT")
     val DIRS = listOf("UP", "DOWN", "LEFT", "RIGHT")
     val NAMES: Set<String> = (EDGES + listOf("PINCH_IN", "PINCH_OUT", "DOUBLE_TAP") +
         (3..5).flatMap { n -> DIRS.map { "SWIPE_${n}_$it" } }).toSet()
@@ -36,13 +37,15 @@ object TouchGesture {
 }
 
 /**
- * The default gesture binds, as phones use their edges: the bottom edge opens the overview,
- * the side edges go back; three fingers sideways switch workspace, up open the app launcher;
+ * The default gesture binds, as phones use their edges: a swipe up from the bottom edge that
+ * pauses (or ends slowly) opens the overview, Android's recents, and a quick flick opens the
+ * app launcher, the desktop's home screen; the side edges go back; three fingers sideways switch workspace, up open the app launcher;
  * the top edge opens notifications (its right third quick settings); a pinch in the overview;
  * a double tap on the empty desktop turns the screen off and locks it.
  */
 fun defaultTouchBinds(): List<Bind> = listOf(
     Bind(emptySet(), TouchGesture.key("EDGE_BOTTOM"), "overview"),
+    Bind(emptySet(), TouchGesture.key("EDGE_BOTTOM_FLICK"), "launcher"),
     Bind(emptySet(), TouchGesture.key("EDGE_LEFT"), "back"),
     Bind(emptySet(), TouchGesture.key("EDGE_RIGHT"), "back"),
     Bind(emptySet(), TouchGesture.key("EDGE_TOP"), "notifications"),
@@ -107,6 +110,10 @@ data class TouchConfig(
     val slop: Int = 16,
     /** A swipe must reach [distance] within this time. */
     val swipeTime: Long = 700,
+    /** A bottom edge swipe that holds still this long is `EDGE_BOTTOM` at once. */
+    val pause: Long = 180,
+    /** Speed up (pixels per ms) at the release that makes a bottom edge swipe a flick. */
+    val flickSpeed: Float = 1f,
 )
 
 /**
@@ -115,6 +122,12 @@ data class TouchConfig(
  * [move] returns the candidate names, most specific first, once a gesture is recognized (then
  * nothing more until all fingers are up). The caller pilfers the pointers and runs the first
  * candidate that has a bind.
+ *
+ * The bottom edge, as Android's gesture navigation, decides late: once the finger went
+ * [TouchConfig.distance] up the swipe is [armed] (the caller pilfers), then it is `EDGE_BOTTOM`
+ * when the finger holds still for [TouchConfig.pause] ([poll]) or is released slowly, and
+ * `EDGE_BOTTOM_FLICK` when it is released moving fast ([up]); dragged back to the edge it is
+ * nothing.
  */
 class TouchRecognizer(var config: TouchConfig) {
     private class Finger(val x0: Float, val y0: Float, var x: Float, var y: Float, val onWindow: Boolean)
@@ -125,9 +138,20 @@ class TouchRecognizer(var config: TouchConfig) {
     private var t0 = 0L
     private var done = false
     private var pinchD0 = 0f
+    private var armedId = -1
+    /** Where and when the armed finger last moved more than the slop. */
+    private var stillX = 0f
+    private var stillY = 0f
+    private var stillTime = 0L
+    /** The armed finger's recent (time, y), for its speed at the release. */
+    private val samples = ArrayDeque<Pair<Long, Float>>()
 
     /** Whether a gesture was recognized in this touch. */
     val recognized get() = done
+
+    /** A bottom edge swipe went far enough; which gesture it is waits for [poll] or [up]. */
+    var armed = false
+        private set
 
     /**
      * The first finger is down. [excluded]: the point is in the apps' system gesture exclusion
@@ -138,6 +162,8 @@ class TouchRecognizer(var config: TouchConfig) {
         fingers[id] = Finger(x, y, x, y, onWindow)
         maxFingers = 1
         done = false
+        armed = false
+        samples.clear()
         t0 = time
         val c = config
         edge = if (excluded) null else when {
@@ -152,6 +178,8 @@ class TouchRecognizer(var config: TouchConfig) {
     fun pointerDown(id: Int, x: Float, y: Float, time: Long, onWindow: Boolean) {
         if (done) return
         fingers[id] = Finger(x, y, x, y, onWindow)
+        // The armed swipe stays with its finger.
+        if (armed) return
         if (fingers.size > maxFingers) {
             maxFingers = fingers.size
             // A new finger restarts the count: they rarely land together.
@@ -174,6 +202,11 @@ class TouchRecognizer(var config: TouchConfig) {
         if (done) return null
         for ((id, p) in points) fingers[id]?.let { it.x = p.first; it.y = p.second }
         val c = config
+        if (armed) {
+            val f = fingers[armedId] ?: return null
+            track(f, time)
+            return if (time - stillTime >= c.pause) finish("EDGE_BOTTOM") else null
+        }
         val n = fingers.size
         if (time - t0 > c.swipeTime && edge != null) edge = null
         if (n == 1 && maxFingers == 1) {
@@ -193,6 +226,16 @@ class TouchRecognizer(var config: TouchConfig) {
                 return null
             }
             if (inward < c.distance) return null
+            if (e == "EDGE_BOTTOM") {
+                armed = true
+                armedId = fingers.keys.first()
+                stillX = f.x
+                stillY = f.y
+                stillTime = time
+                samples.clear()
+                samples.addLast(time to f.y)
+                return null
+            }
             done = true
             return if (e == "EDGE_TOP" && f.x0 >= c.width * 2f / 3) listOf("EDGE_TOP_RIGHT", "EDGE_TOP") else listOf(e)
         }
@@ -225,6 +268,37 @@ class TouchRecognizer(var config: TouchConfig) {
             return finish("SWIPE_${n}_$dir")
         }
         return null
+    }
+
+    /** The armed swipe after [time] with no event: `EDGE_BOTTOM` once it held still long enough. */
+    fun poll(time: Long): List<String>? =
+        if (armed && !done && time - stillTime >= config.pause) finish("EDGE_BOTTOM") else null
+
+    /**
+     * The last finger is up: the armed swipe's gesture, from its speed over the last 100 ms;
+     * null when nothing is armed or the finger came back near the edge.
+     */
+    fun up(time: Long): List<String>? {
+        if (!armed || done) return null
+        done = true
+        val f = fingers[armedId] ?: return null
+        track(f, time)
+        if (f.y0 - f.y < config.distance / 2) return null
+        val (t1, y1) = samples.first()
+        val (t2, y2) = samples.last()
+        val speed = if (t2 > t1) (y1 - y2) / (t2 - t1) else 0f
+        return if (speed >= config.flickSpeed) listOf("EDGE_BOTTOM_FLICK", "EDGE_BOTTOM") else listOf("EDGE_BOTTOM")
+    }
+
+    private fun track(f: Finger, time: Long) {
+        if (hypot(f.x - stillX, f.y - stillY) > config.slop) {
+            stillX = f.x
+            stillY = f.y
+            stillTime = time
+        }
+        if (samples.size > 1 && samples.last().first == time) samples.removeLast()
+        samples.addLast(time to f.y)
+        while (samples.size > 2 && time - samples.first().first > 100) samples.removeFirst()
     }
 
     private fun finish(name: String): List<String> {

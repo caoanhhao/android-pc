@@ -726,7 +726,11 @@ docs/hypr-desktop.md.
   Details and limits in docs/hypr-desktop.md, "Touch gestures (D6)". 2026-11-25 (user): edges
   as on phones, bottom edge → overview, side edges → back (to the window at that edge),
   workspaces on three fingers sideways, launcher on three fingers up; the mouse has the same
-  edge swipes (left button from the screen's outermost pixels, dragged inward).
+  edge swipes (left button from the screen's outermost pixels, dragged inward). 2026-11-30
+  (user): the bottom edge as Android's gesture navigation, a swipe that pauses or ends slowly
+  opens the overview, a quick flick the launcher (`gesture:edge_bottom_flick`, the desktop's
+  home screen); in the overview a window's card swiped up closes the window (`closewindow`), as
+  in Android's recents. docs/hypr-desktop.md, "Android-style bottom swipe and swipe-to-close".
 - **D7 — Waydroid:** the shell in the Phase W container (modifier key next to the host's
   Hyprland), with the user's OK to start Waydroid. Status (2026-11-21): done. The full image
   (build `eng.builder.20261121.2248`) packed for Waydroid replaced the D1-D6 overlay APKs (moved

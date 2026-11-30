@@ -17,7 +17,8 @@ class TouchTest {
             val f = i / steps.toFloat()
             r.move(mapOf(0 to (x0 + (x1 - x0) * f to y0 + (y1 - y0) * f)), ms * i / steps)?.let { return it }
         }
-        return null
+        // The bottom edge decides at the release.
+        return r.up(ms)
     }
 
     @Test
@@ -27,6 +28,31 @@ class TouchTest {
         assertEquals(listOf("EDGE_RIGHT"), swipe(2555f, 500f, 2400f, 490f))
         assertEquals(listOf("EDGE_TOP"), swipe(600f, 2f, 600f, 200f))
         assertEquals(listOf("EDGE_TOP_RIGHT", "EDGE_TOP"), swipe(2300f, 2f, 2300f, 200f))
+    }
+
+    @Test
+    fun bottomEdgeFlickPauseOrSlowRelease() {
+        // A quick flick: home (the launcher); a slower swipe released: the overview.
+        assertEquals(listOf("EDGE_BOTTOM_FLICK", "EDGE_BOTTOM"), swipe(1200f, 1075f, 1200f, 700f, ms = 100))
+        assertEquals(listOf("EDGE_BOTTOM"), swipe(1200f, 1075f, 1200f, 500f, steps = 10, ms = 1500))
+        // Up and holding still: the overview at once, before the release.
+        val r = TouchRecognizer(config)
+        r.down(0, 1200f, 1075f, 0, excluded = false, onWindow = true)
+        for (i in 1..5) assertNull(r.move(mapOf(0 to (1200f to 1075f - 40f * i)), 20L * i))
+        assertTrue(r.armed)
+        assertNull(r.poll(150))
+        assertNull(r.move(mapOf(0 to (1202f to 876f)), 200))
+        assertEquals(listOf("EDGE_BOTTOM"), r.poll(290))
+        assertNull(r.up(300))
+        // Up, then back down to the edge: nothing.
+        val back = TouchRecognizer(config)
+        back.down(0, 1200f, 1075f, 0, excluded = false, onWindow = true)
+        for (i in 1..4) back.move(mapOf(0 to (1200f to 1075f - 40f * i)), 20L * i)
+        assertTrue(back.armed)
+        for (i in 1..4) assertNull(back.move(mapOf(0 to (1200f to 915f + 40f * i)), 80L + 20 * i))
+        assertNull(back.up(170))
+        // A flick from the other edges is decided at once, as before.
+        assertEquals(listOf("EDGE_LEFT"), swipe(3f, 500f, 400f, 500f, ms = 50))
     }
 
     @Test
@@ -118,6 +144,8 @@ class TouchTest {
         assertTrue(runCatching { TouchGesture.nameOf("gesture:swipe_2_up") }.isFailure)
         val defaults = defaultTouchBinds().associate { TouchGesture.nameOf(it.key) to it.dispatcher }
         assertEquals("overview", defaults["EDGE_BOTTOM"])
+        assertEquals("launcher", defaults["EDGE_BOTTOM_FLICK"])
+        assertEquals("EDGE_BOTTOM_FLICK", TouchGesture.nameOf("gesture:edge_bottom_flick"))
         assertEquals("back", defaults["EDGE_LEFT"])
         assertEquals("back", defaults["EDGE_RIGHT"])
         assertEquals("overview", defaults["PINCH_IN"])

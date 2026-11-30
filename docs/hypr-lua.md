@@ -375,6 +375,7 @@ notifications side by side) and close all work.
 
 ```lua
 hl.bind("gesture:edge_bottom", hl.dsp.launcher())   -- instead of the overview
+hl.unbind("gesture:edge_bottom_flick")       -- a flick does what edge_bottom does
 hl.bind("gesture:swipe_4_down", function() hl.notify("four fingers") end)
 hl.unbind("gesture:edge_top_right")          -- the whole top edge opens notifications
 hl.config({ shell = { touch = true } })
@@ -385,7 +386,8 @@ function. `hl.unbind` frees it (an unbound gesture leaves the touch to the app).
 
 | Gesture | What | Default |
 |---|---|---|
-| `edge_bottom` | one finger swiping up from the bottom edge | `hl.dsp.overview()` |
+| `edge_bottom` | one finger swiping up from the bottom edge and pausing, or released slowly (with `edge_bottom_flick` unbound, every bottom swipe) | `hl.dsp.overview()` |
+| `edge_bottom_flick` | the same swipe released moving fast, a flick (when unbound, `edge_bottom`) | `hl.dsp.launcher()` |
 | `edge_left` | from the left edge, to the right | `hl.dsp.back()` |
 | `edge_right` | from the right edge, to the left | `hl.dsp.back()` |
 | `edge_top` | from the top edge, down | `hl.dsp.notifications()` |
@@ -394,6 +396,12 @@ function. `hl.unbind` frees it (an unbound gesture leaves the touch to the app).
 | `pinch_in`, `pinch_out` | two fingers on the wallpaper or the bar (on a window a pinch is the app's zoom) | `pinch_in`: `hl.dsp.overview()` |
 | `double_tap` | two taps on the empty desktop (the wallpaper where no window or bar is) | `hl.dsp.lock({ screen_off = true })` |
 
+- The bottom edge decides as Android's gesture navigation: once the finger went 72 dp up the
+  app gets its cancel; holding still there for 180 ms is `edge_bottom` at once (Android's swipe
+  and hold for recents), and the release is `edge_bottom_flick` when the finger moves up faster
+  than 1000 dp/s over its last 100 ms (Android's flick home: here the app launcher, the
+  desktop's grid of apps), `edge_bottom` otherwise; dragged back within 36 dp of the edge it is
+  nothing.
 - An edge swipe starts within 20 dp of the edge and goes 72 dp inward within 0.7 s. Where an
   app asked for priority (`View.setSystemGestureExclusionRects`, as WindowManager limits it on
   the side edges) there is no edge swipe and no other gesture. The lock screen takes only
@@ -449,6 +457,7 @@ dispatchers this shell does not have (`hl.dsp.workspace.*` other than `toggle_sp
 | `hl.dsp.window.fullscreen({ mode = "maximized" })` | `fullscreen 1` | fill the work area, keep the tile; again to go back |
 | `hl.dsp.window.fullscreen()` | `fullscreen 0` | Android's fullscreen, out of the desktop and back; the window stays with its workspace (switching away hides it, coming back shows it fullscreen again) |
 | `hl.dsp.window.close()` | `killactive` | close the focused window |
+| `hl.dsp.window.close({ window = w })` | `closewindow taskid:N` | close that window (the overview's swipe-to-close) |
 | `hl.dsp.window.kill()` | `forcekillactive` | force-stop the focused window's app, as Settings' Force stop (E11; the host's `hyprctl kill` picks a window by click) |
 | `hl.dsp.window.resize({ x = 40, y = 0 })` | `resizeactive` | tiled: move its splits; floating: grow (px) |
 | `hl.dsp.window.resize({ x = W, y = H, relative = false })` | `resizeactive exact` | floating: that size (px, or `"N%"` of the work area), the top-left corner stays |

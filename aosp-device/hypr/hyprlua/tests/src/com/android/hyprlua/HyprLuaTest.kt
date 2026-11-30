@@ -327,6 +327,11 @@ class HyprLuaTest {
         assertTrue(error("hl.bind('gesture:wiggle', hl.dsp.overview())").contains("unknown gesture WIGGLE"))
         assertTrue(error("hl.bind('ALT + gesture:edge_left', hl.dsp.overview())").contains("no modifiers"))
         assertTrue(error("hl.gesture({ fingers = 2, direction = 'up', action = 'workspace' })").contains("3 to 5 fingers"))
+        assertEquals("launcher", g.getValue("EDGE_BOTTOM_FLICK").dispatcher)
+        val flick = load("hl.unbind('gesture:edge_bottom_flick')")
+        assertTrue(binds(flick).none { it.key == "GESTURE:EDGE_BOTTOM_FLICK" })
+        val close = binds(load("hl.bind('ALT + Q', hl.dsp.window.close({ window = 12 }))")).single { it.key == "Q" }
+        assertEquals("closewindow" to "taskid:12", close.dispatcher to close.arg)
         val qs = load("hl.bind('gesture:edge_left', hl.dsp.quick_settings())")
         assertEquals("quicksettings", binds(qs).single { it.key == "GESTURE:EDGE_LEFT" }.dispatcher)
     }

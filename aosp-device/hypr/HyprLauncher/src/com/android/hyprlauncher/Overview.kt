@@ -9,7 +9,10 @@ import android.graphics.drawable.GradientDrawable
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
@@ -21,6 +24,7 @@ import android.window.TaskSnapshotManager
 import com.android.hyprtile.Box
 import com.android.hyprtile.minimizedShelf
 import java.util.concurrent.Executors
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -28,7 +32,9 @@ import kotlin.math.sqrt
 /**
  * The overview (Phase D4), after Hyprland's hyprexpo: every workspace as a scaled-down desktop
  * in a grid, its windows drawn from their task snapshots at their real places. A click on a
- * window focuses it (switching workspace), a click on a workspace switches to it; 1-9, 0 switch
+ * window focuses it (switching workspace), a click on a workspace switches to it; a window
+ * swiped (or dragged with the mouse) up and let go far or fast enough flies off and closes, as
+ * a card in Android's recents (`closewindow`), less snaps back; 1-9, 0 switch
  * too, arrows move the selection, Enter focuses it, Esc closes. Bound to MOD+` (the `overview`
  * dispatcher), and it is the recents screen SystemUI asks for: the recents key toggles it and
  * Alt+Tab opens it on the next window, Tab steps on, releasing Alt focuses the selection.
@@ -147,6 +153,8 @@ class Overview(private val desktop: Desktop) {
                 setStroke(desktop.dp(2f), if (current) Bar.ACCENT else Color.parseColor("#45475A"))
             }
             cell.tag = ws
+            // A card swiped up flies over the other cells.
+            cell.clipChildren = false
             cell.setOnClickListener {
                 hide()
                 // A special workspace's cell toggles it over the active workspace.
@@ -178,6 +186,7 @@ class Overview(private val desktop: Desktop) {
                 v.contentDescription = w.title.ifEmpty { desktop.apps.label(w.packageName) }
                 v.tooltipText = v.contentDescription
                 v.setOnClickListener { hide(); desktop.dispatch("focuswindow", "${w.taskId}") }
+                v.setOnTouchListener(CardSwipe(w))
                 cell.addView(v)
             }
             val label = TextView(ctx)
@@ -190,6 +199,92 @@ class Overview(private val desktop: Desktop) {
             grid.addView(cell)
         }
         grid.requestLayout()
+    }
+
+    /**
+     * Swipe-to-close on a window's card: an upward drag past the touch slop takes the touch
+     * from the click and moves the card with it; let go above half the card's height (at least
+     * [CLOSE_DP]) or moving up fast, it flies off the top and the window closes, else it snaps
+     * back. A tap stays a click.
+     */
+    private inner class CardSwipe(private val w: Win) : View.OnTouchListener {
+        private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+        private val fling = ViewConfiguration.get(ctx).scaledMinimumFlingVelocity * 4
+        private var x0 = 0f
+        private var y0 = 0f
+        private var dragging = false
+        private var velocity: VelocityTracker? = null
+
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    x0 = e.rawX
+                    y0 = e.rawY
+                    dragging = false
+                    velocity?.recycle()
+                    velocity = VelocityTracker.obtain().also { it.addMovement(e) }
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    velocity?.addMovement(e)
+                    val dx = e.rawX - x0
+                    val dy = e.rawY - y0
+                    if (!dragging) {
+                        if (-dy < slop || abs(dy) < abs(dx)) return false
+                        dragging = true
+                        v.parent.requestDisallowInterceptTouchEvent(true)
+                        // The click's press ends here.
+                        val cancel = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                        v.onTouchEvent(cancel)
+                        cancel.recycle()
+                        (v.parent as View).translationZ = 1f
+                        v.translationZ = 1f
+                    }
+                    // Down only a little, against a resistance.
+                    v.translationY = if (dy < 0) dy else dy / 4
+                    v.alpha = (1f - (-v.translationY) / (v.height * 2f + 1)).coerceIn(0.3f, 1f)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val tracker = velocity
+                    velocity = null
+                    if (!dragging) {
+                        tracker?.recycle()
+                        return false
+                    }
+                    dragging = false
+                    tracker?.addMovement(e)
+                    tracker?.computeCurrentVelocity(1000)
+                    val vy = tracker?.yVelocity ?: 0f
+                    tracker?.recycle()
+                    val far = -v.translationY >= maxOf(v.height / 2f, desktop.dp(CLOSE_DP).toFloat())
+                    val close = e.actionMasked == MotionEvent.ACTION_UP && (far || vy < -fling) && vy <= fling
+                    if (close) flyOff(v) else snapBack(v)
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun flyOff(v: View) {
+            val cell = v.parent as View
+            v.animate().translationY(-(cell.top + v.bottom).toFloat() - desktop.dp(24f)).alpha(0f)
+                .setDuration(180).withEndAction {
+                    v.visibility = View.INVISIBLE
+                    cell.translationZ = 0f
+                }.start()
+            Log.i(Desktop.TAG, "overview: swiped away task ${w.taskId}")
+            desktop.dispatch("closewindow", "taskid:${w.taskId}")
+        }
+
+        private fun snapBack(v: View) {
+            val cell = v.parent as View
+            v.animate().translationY(0f).alpha(if (w.minimized) 0.7f else 1f).setDuration(150)
+                .withEndAction {
+                    v.translationZ = 0f
+                    cell.translationZ = 0f
+                }.start()
+        }
     }
 
     /** The display without the bar and the system bars, in display coordinates. */
@@ -237,6 +332,11 @@ class Overview(private val desktop: Desktop) {
     }
 
     override fun toString() = "Overview(shown=$shown, windows=${order.size})"
+
+    private companion object {
+        /** How far up a card must be dragged to close its window, at least. */
+        const val CLOSE_DP = 48f
+    }
 
     private fun highlight() {
         val sel = order.getOrNull(selected)
