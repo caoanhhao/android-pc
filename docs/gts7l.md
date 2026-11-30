@@ -2273,3 +2273,34 @@ That is a separate question.
 
 Even with the fix, a 5 V port gives at most about 15 W. A heavy game such as Where Winds Meet
 can still draw more than that, so use the wall charger (PD, 9 V) for long sessions.
+
+## 32. GPU hang in Where Winds Meet again, with `nopreamble` (2026-12-01)
+
+Build 20261201.0215, kernel #69: the game lost its device after ~18 min of play
+(started 05:56, hang 06:14:49). Not a reset and not lmkd: the kernel logged
+`gpu fault ring 0 ... status 00E794E7` and `hangcheck recover`, offending task the game's
+render thread; 300 ms later the game's crash handler caught `sig=5` (SIGTRAP, its own trap
+after `VK_ERROR_DEVICE_LOST`) and died. Every earlier fix was in effect: `max_map_count`
+1048576, 3 GiB zram, 39-bit VA, `RBBM_INTERFACE_HANG_INT_CNTL` 0x40cfffff (§29),
+`debug.mesa.ir3.shader.debug=nopreamble` (§30). Evidence in
+`out/gts7l/wwm-crash-20261201-0614/` (devcoredump, crashdec output, logcat).
+
+The dump (crashdec run with `-f FILE`; it reads stdin otherwise) has the same `RBBM_STATUS`
+0x00e794e7 as §30's 22:26 hang, but a different draw: the CP is inside a sysmem IB2 with
+0x1a9 of 0x8e9 dwords left, just past the third of three identical indexed draws (trilist,
+24 indices) of one 132-instruction lighting fragment shader. `nopreamble` did its job: no
+shader has hoisted uniform code or `getsize` any more. But ir3 still emits a preamble to push
+UBO ranges into consts (`shps`, `getone`, `mova1`, `ldc.k`, `shpe`; Turnip sets
+`push_ubo_with_preamble`), and since such a preamble uses no GPRs it runs as an **early**
+preamble (`SP_PS_CNTL_0.EARLYPREAMBLE`, `SP_VS_CNTL_0.EARLYPREAMBLE`). a650 is Mesa's
+`a6xx_gen3`, which turns early preambles on; `a6xx_gen4` (a660) keeps them off because of a
+hardware quirk.
+
+Change: `debug.mesa.ir3.shader.debug=nopreamble,noearlypreamble`. The UBO pushes then run as
+late preambles. The flag is in Turnip's shader cache key, so shaders are rebuilt. Set at
+runtime on the tablet on 2026-12-01 06:26 for a play test (lost on reboot; the vendor
+property in `aosp_gts7l.mk` keeps it from the next build).
+
+Not proven: §30's hung shader had a late preamble, so early preambles cannot be the whole
+story. If the hang comes back with this flag, the next step is no preambles at all
+(`nouboopt` as well, UBOs read with `ldc` in the shader), at a larger shader cost.

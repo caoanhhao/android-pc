@@ -95,9 +95,11 @@ PRODUCT_VENDOR_PROPERTIES += \
 PRODUCT_VENDOR_PROPERTIES += \
     debug.mesa.tu.debug=sysmem,nolrz,noubwc
 # No ir3 shader preambles: a fragment shader whose preamble queries a texture size (getsize)
-# now and then hung the a650 on a full-screen downsample draw (docs/gts7l.md §30).
+# now and then hung the a650 on a full-screen downsample draw (docs/gts7l.md §30). No early
+# preambles either: the UBO-push preambles left over still ran early and the a650 hung the same
+# way on one of them (§32); Mesa already keeps a660 off early preambles for a hardware quirk.
 PRODUCT_VENDOR_PROPERTIES += \
-    debug.mesa.ir3.shader.debug=nopreamble
+    debug.mesa.ir3.shader.debug=nopreamble,noearlypreamble
 # Mesa exposes GL_ANDROID_extension_pack_es31a on the a650, as stock declares: Play hides
 # apps that require opengles.aep (Genshin Impact) without it.
 PRODUCT_COPY_FILES += \
