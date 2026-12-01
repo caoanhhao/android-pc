@@ -5,8 +5,10 @@ Plan: `PLAN.md` (AOSP 17 on a real x86_64 PC, Rust HALs).
 ## Git
 
 - Before editing any file, pull `main`: `git pull --ff-only origin main` (in a
-  worktree branch: `git fetch origin main && git merge origin/main`). Resolve conflicts
-  first, then edit.
+  worktree branch: `git fetch origin main && git merge origin/main main`). Resolve
+  conflicts first, then edit. Enforced by `.claude/hooks/main-sync.sh` (SessionStart
+  and PreToolUse on Edit/Write/NotebookEdit; fetches origin only when another local
+  branch moved).
 
 ## Builds (the machine hangs otherwise)
 
