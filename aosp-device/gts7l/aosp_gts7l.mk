@@ -107,8 +107,8 @@ PRODUCT_VENDOR_PROPERTIES += \
 PRODUCT_VENDOR_PROPERTIES += \
     ro.lmk.swap_compression_ratio=2 \
     ro.lmk.pressure_after_kill_min_score=201
-# Swap instead of kills (docs/gts7l.md §34): 12 GiB of swap so hidden apps stay alive. mmd sets
-# up a 12 GiB lz4 zram at boot completion, recompresses pages idle for 10-30 min with zstd, and
+# Swap instead of kills (docs/gts7l.md §34): 14 GiB of swap so hidden apps stay alive. mmd sets
+# up a 14 GiB lz4 zram at boot completion, recompresses pages idle for 10-30 min with zstd, and
 # writes pages idle for 15-30 min (and incompressible ones) to an 8 GiB file on /data, at most
 # 8 GiB a day; only what is not written back takes RAM. ActivityManager also writes back each
 # app it compacts (com.android.server.am.enable_zram_writeback). lmkd behaves like Linux with swap:
@@ -121,7 +121,7 @@ PRODUCT_VENDOR_PROPERTIES += \
     ro.lmk.thrashing_limit=1000 \
     ro.lmk.thrashing_limit_critical=2000 \
     mmd.zram.enabled=true \
-    mmd.zram.size=12884901888 \
+    mmd.zram.size=15032385536 \
     mmd.zram.comp_algorithm=lz4 \
     mmd.zram.recompression.enabled=true \
     mmd.zram.recompression.algorithm=zstd \

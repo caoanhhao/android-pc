@@ -2329,14 +2329,14 @@ perceptible apps are no longer killed on that path; the kernel OOM killer remain
 exhaustion). Both set at runtime on 2026-12-01 07:18 (`setprop` works because the properties
 were unset, then `setprop lmkd.reinit 1`) for a play test.
 
-## 34. Swap instead of kills: 12 GiB of swap through mmd, lmkd like Linux (2026-12-01)
+## 34. Swap instead of kills: 14 GiB of swap through mmd, lmkd like Linux (2026-12-01)
 
 Goal (the user's): an app the user leaves is swapped out and waits, as on desktop Linux, instead
 of being killed and losing its state.
 
 Swap (`aosp_gts7l.mk`, `mmd.zram.*` and `mm.zram.maintenance.*` properties):
-- AOSP 17's memory daemon `mmd` sets up zram0 once boot completes: 12 GiB (8 GiB until
-  2026-12-01 noon, raised at the user's request), lz4, zstd as the
+- AOSP 17's memory daemon `mmd` sets up zram0 once boot completes: 14 GiB (8 GiB until
+  2026-12-01 noon, then 12 GiB, raised at the user's request), lz4, zstd as the
   recompression algorithm for pages idle 10-30 min, and an 8 GiB writeback file on /data
   (`/data/per_boot/zram/zram_swap`, on a loop device) for pages idle 15-30 min and for
   incompressible ones, at most 1 GiB a round and 8 GiB a day. Only what is not written back
@@ -2363,8 +2363,8 @@ swaps:
   watermark (17 of the 18 kills from boot to 07:39 were this, with 37-82% of swap free).
 - `thrashing_limit=1000`, `thrashing_limit_critical=2000`: no kills for page cache refaults.
 - `swap_compression_ratio=2` (measured 2.1x for game data, §33) and
-  `swap_free_low_percentage=5`: swap counts as low under ~615 MB of the 12 GiB, so cached apps
-  go before the device stalls. zram's 12 GiB is uncompressed size: at ~2x it would take ~6 GiB
+  `swap_free_low_percentage=5`: swap counts as low under ~717 MB of the 14 GiB, so cached apps
+  go before the device stalls. zram's 14 GiB is uncompressed size: at ~2x it would take ~7 GiB
   of the 5.4 GiB of RAM if nothing were written back, so on a full swap with little idle
   writeback the PSI stall kill or the kernel OOM killer can come before lmkd's swap-low kill.
 - `pressure_after_kill_min_score=201` (§33). Left in place: the PSI complete-stall kill
