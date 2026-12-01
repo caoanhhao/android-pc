@@ -107,6 +107,36 @@ PRODUCT_VENDOR_PROPERTIES += \
 PRODUCT_VENDOR_PROPERTIES += \
     ro.lmk.swap_compression_ratio=3 \
     ro.lmk.pressure_after_kill_min_score=201
+# Swap instead of kills (docs/gts7l.md §34): mmd sets up zram at boot completion (4 GiB, lz4),
+# recompresses pages idle for 10-30 min with zstd, and writes pages idle for 30-60 min (and
+# incompressible ones) to a 4 GiB file on /data, at most 4 GiB a day. ActivityManager already
+# writes back each app it compacts (com.android.server.am.enable_zram_writeback). lmkd no longer
+# kills cached apps just because free memory is under the high watermark (lowmem_min_oom_score
+# above 1000); it still kills when swap runs low, on thrashing, or when the device stalls.
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.lmk.lowmem_min_oom_score=1001 \
+    mmd.zram.enabled=true \
+    mmd.zram.size=4294967296 \
+    mmd.zram.comp_algorithm=lz4 \
+    mmd.zram.recompression.enabled=true \
+    mmd.zram.recompression.algorithm=zstd \
+    mmd.zram.recompression.backoff_seconds=300 \
+    mmd.zram.recompression.min_idle_seconds=600 \
+    mmd.zram.recompression.max_idle_seconds=1800 \
+    mmd.zram.writeback.enabled=true \
+    mmd.zram.writeback.device_size=4294967296 \
+    mmd.zram.writeback.huge.enabled=true \
+    mmd.zram.writeback.backoff_seconds=300 \
+    mmd.zram.writeback.min_idle_seconds=1800 \
+    mmd.zram.writeback.max_idle_seconds=3600 \
+    mmd.zram.writeback.max_bytes=1073741824 \
+    mmd.zram.writeback.max_bytes_per_day=4294967296
+# system_server asks mmd for maintenance every 10 min, also while the screen is on (the default
+# waits an hour and for device idle, which never comes during a game).
+PRODUCT_SYSTEM_PROPERTIES += \
+    mm.zram.maintenance.first_delay_seconds=600 \
+    mm.zram.maintenance.periodic_delay_seconds=600 \
+    mm.zram.maintenance.require_device_idle=false
 # Mesa exposes GL_ANDROID_extension_pack_es31a on the a650, as stock declares: Play hides
 # apps that require opengles.aep (Genshin Impact) without it.
 PRODUCT_COPY_FILES += \
