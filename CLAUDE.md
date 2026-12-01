@@ -2,6 +2,12 @@
 
 Plan: `PLAN.md` (AOSP 17 on a real x86_64 PC, Rust HALs).
 
+## Git
+
+- Before editing any file, pull `main`: `git pull --ff-only origin main` (in a
+  worktree branch: `git fetch origin main && git merge origin/main`). Resolve conflicts
+  first, then edit.
+
 ## Builds (the machine hangs otherwise)
 
 - Merge `main` before building.
