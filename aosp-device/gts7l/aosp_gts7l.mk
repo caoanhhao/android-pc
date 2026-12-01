@@ -111,11 +111,15 @@ PRODUCT_VENDOR_PROPERTIES += \
 # up an 8 GiB lz4 zram at boot completion, recompresses pages idle for 10-30 min with zstd, and
 # writes pages idle for 15-30 min (and incompressible ones) to an 8 GiB file on /data, at most
 # 8 GiB a day; only what is not written back takes RAM. ActivityManager also writes back each
-# app it compacts (com.android.server.am.enable_zram_writeback). lmkd no longer
-# kills cached apps just because free memory is under the high watermark (lowmem_min_oom_score
-# above 1000); it still kills when swap runs low, on thrashing, or when the device stalls.
+# app it compacts (com.android.server.am.enable_zram_writeback). lmkd behaves like Linux with swap:
+# no kills for low free memory (lowmem_min_oom_score above 1000) or page cache thrashing; it kills
+# only when under 3% of swap is left or the device stalls (PSI complete stall), and the kernel
+# OOM killer stays the last resort.
 PRODUCT_VENDOR_PROPERTIES += \
     ro.lmk.lowmem_min_oom_score=1001 \
+    ro.lmk.swap_free_low_percentage=3 \
+    ro.lmk.thrashing_limit=1000 \
+    ro.lmk.thrashing_limit_critical=2000 \
     mmd.zram.enabled=true \
     mmd.zram.size=8589934592 \
     mmd.zram.comp_algorithm=lz4 \
