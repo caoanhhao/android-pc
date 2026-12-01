@@ -100,12 +100,12 @@ PRODUCT_VENDOR_PROPERTIES += \
 # way on one of them (§32); Mesa already keeps a660 off early preambles for a hardware quirk.
 PRODUCT_VENDOR_PROPERTIES += \
     debug.mesa.ir3.shader.debug=nopreamble,noearlypreamble
-# lmkd: zram compresses about 4x here, but lmkd's default ratio of 1 counts free swap as no
-# more than the easily available RAM, so under load it saw swap as low and killed down to the
-# foreground game; its pressure-after-kill path also reaches adj 0. Where Winds Meet died at
+# lmkd: zram compresses game data about 2.1x here (4.3x for idle system pages), but lmkd's
+# default ratio of 1 counts free swap as no more than the easily available RAM, so under load
+# it saw swap as low and killed down to the foreground game; its pressure-after-kill path also reaches adj 0. Where Winds Meet died at
 # login both ways (docs/gts7l.md §33). The kernel OOM killer stays the last resort.
 PRODUCT_VENDOR_PROPERTIES += \
-    ro.lmk.swap_compression_ratio=3 \
+    ro.lmk.swap_compression_ratio=2 \
     ro.lmk.pressure_after_kill_min_score=201
 # Swap instead of kills (docs/gts7l.md §34): 8 GiB of swap so hidden apps stay alive. mmd sets
 # up an 8 GiB lz4 zram at boot completion, recompresses pages idle for 10-30 min with zstd, and
@@ -113,11 +113,11 @@ PRODUCT_VENDOR_PROPERTIES += \
 # 8 GiB a day; only what is not written back takes RAM. ActivityManager also writes back each
 # app it compacts (com.android.server.am.enable_zram_writeback). lmkd behaves like Linux with swap:
 # no kills for low free memory (lowmem_min_oom_score above 1000) or page cache thrashing; it kills
-# only when under 3% of swap is left or the device stalls (PSI complete stall), and the kernel
+# only when under 5% of swap is left or the device stalls (PSI complete stall), and the kernel
 # OOM killer stays the last resort.
 PRODUCT_VENDOR_PROPERTIES += \
     ro.lmk.lowmem_min_oom_score=1001 \
-    ro.lmk.swap_free_low_percentage=3 \
+    ro.lmk.swap_free_low_percentage=5 \
     ro.lmk.thrashing_limit=1000 \
     ro.lmk.thrashing_limit_critical=2000 \
     mmd.zram.enabled=true \
