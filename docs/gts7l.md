@@ -2300,6 +2300,9 @@ Change: `debug.mesa.ir3.shader.debug=nopreamble,noearlypreamble`. The UBO pushes
 late preambles. The flag is in Turnip's shader cache key, so shaders are rebuilt. Set at
 runtime on the tablet on 2026-12-01 06:26 for a play test (lost on reboot; the vendor
 property in `aosp_gts7l.mk` keeps it from the next build).
+Two more hangs that morning (06:23, 06:31, same `RBBM_STATUS` but 0x00e795e7) came from
+game processes whose Vulkan device was created before the property changed, so they still ran
+with `nopreamble` alone.
 
 Not proven: §30's hung shader had a late preamble, so early preambles cannot be the whole
 story. If the hang comes back with this flag, the next step is no preambles at all
