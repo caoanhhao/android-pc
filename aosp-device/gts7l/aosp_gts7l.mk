@@ -100,6 +100,13 @@ PRODUCT_VENDOR_PROPERTIES += \
 # way on one of them (§32); Mesa already keeps a660 off early preambles for a hardware quirk.
 PRODUCT_VENDOR_PROPERTIES += \
     debug.mesa.ir3.shader.debug=nopreamble,noearlypreamble
+# lmkd: zram compresses about 4x here, but lmkd's default ratio of 1 counts free swap as no
+# more than the easily available RAM, so under load it saw swap as low and killed down to the
+# foreground game; its pressure-after-kill path also reaches adj 0. Where Winds Meet died at
+# login both ways (docs/gts7l.md §33). The kernel OOM killer stays the last resort.
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.lmk.swap_compression_ratio=3 \
+    ro.lmk.pressure_after_kill_min_score=201
 # Mesa exposes GL_ANDROID_extension_pack_es31a on the a650, as stock declares: Play hides
 # apps that require opengles.aep (Genshin Impact) without it.
 PRODUCT_COPY_FILES += \

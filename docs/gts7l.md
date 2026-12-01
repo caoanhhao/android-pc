@@ -2304,3 +2304,24 @@ property in `aosp_gts7l.mk` keeps it from the next build).
 Not proven: §30's hung shader had a late preamble, so early preambles cannot be the whole
 story. If the hang comes back with this flag, the next step is no preambles at all
 (`nouboopt` as well, UBOs read with `ldc` in the shader), at a larger shader cost.
+
+## 33. Where Winds Meet killed by lmkd at login (2026-12-01)
+
+The game died within a minute of pressing login twice (06:25:47 and 07:15:42, the second with
+§32's flags). No crash handler, no GPU fault: lmkd killed it (`oom_score_adj` 50 and 0, RSS
+1.8 and 2.2 GB) after killing everything else, while zram still had 2.1-2.5 GB of its 3 GiB
+free. Kill reasons, in order:
+
+- `min watermark is breached and swap is low (61924kB < 314572kB)`: lmkd takes free swap as
+  `min(SwapFree, easily available RAM x ro.lmk.swap_compression_ratio)`, and the default ratio
+  is 1, so whenever RAM is low swap looks low too and the kill floor drops to adj 0. zram here
+  compresses about 4.3x (`mm_stat`: 414 MB stored in 96 MB, lzo-rle).
+- `min watermark is breached even after kill`: after any kill, if free memory is still under
+  the low watermark, lmkd kills down to `ro.lmk.pressure_after_kill_min_score` (default 0).
+  The game allocates faster than kswapd and zram reclaim while it loads the world.
+
+Change (vendor properties in `aosp_gts7l.mk`): `ro.lmk.swap_compression_ratio=3` (below the
+measured ratio) and `ro.lmk.pressure_after_kill_min_score=201` (foreground, visible and
+perceptible apps are no longer killed on that path; the kernel OOM killer remains for a real
+exhaustion). Both set at runtime on 2026-12-01 07:18 (`setprop` works because the properties
+were unset, then `setprop lmkd.reinit 1`) for a play test.
