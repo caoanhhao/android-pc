@@ -25,4 +25,10 @@
         <item>560</item>
         <item>90</item>
     </array>
+
+    <!-- Desktop audio focus (flag audio_focus_desktop): a second app that asks for media focus
+         (Chrome) no longer makes the first (Firefox) pause, both play mixed. Calls still take
+         focus from all of them. Read once at boot unless Settings.System
+         multi_audio_focus_enabled is set. -->
+    <bool name="config_multi_audio_focus_enabled_default">true</bool>
 </resources>

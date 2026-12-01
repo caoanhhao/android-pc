@@ -466,6 +466,14 @@ On a desktop that is wrong, so gts7l sets `ro.config.audio_hardening_override=di
 `adb shell cmd audio set-hardening disable`, sent to audioserver at every audioserver start.
 Check: `dumpsys audio | grep mHardeningOverride` prints 1.
 
+With hardening off Firefox still paused when Chrome started: Chrome asks for media focus
+(AUDIOFOCUS_GAIN) and Firefox, the focus owner, gets AUDIOFOCUS_LOSS and pauses. AOSP 17 has
+desktop multi audio focus (flag `audio_focus_desktop`, enabled): with
+`config_multi_audio_focus_enabled_default` true (gts7l rro/) a media GAIN joins the focus
+owners instead of taking focus from them; calls still take it from all. AudioService reads it
+once at boot (Settings.System `multi_audio_focus_enabled` wins when set). Check:
+`dumpsys audio | grep "Multi Audio Focus"` prints true.
+
 ## Follow-ups (not done: check only)
 
 - Load the audio modules in the image: put the ASoC/qdsp6/CS35L41/LPASS modules (with their
