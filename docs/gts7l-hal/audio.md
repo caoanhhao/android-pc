@@ -449,6 +449,23 @@ SELinux: the FMQ memfd is labelled `tmpfs`, so `hal_audio_default` and `bluetoot
 `androidboot.selinux=permissive`, so they do not block anything today; an enforcing build
 needs them looked at.
 
+## 7. Two apps at once (background playback)
+
+AudioFlinger mixes every app into the one primary MIXER thread (`AudioOut_D`); the HAL's single
+primary stream is enough (2026-12-01: WWM and `com.android.music` played together, 2 active
+tracks on that thread). Chrome went silent as soon as Firefox covered its window:
+`dumpsys audio` "## Hardening enforcement" showed `AudioHardening background playback muted for
+com.android.chrome ... level: partial`. AOSP 17 enables `com.android.media.audio.hardening_*`
+(read-only flags): a track of an app whose uid is not foreground for AppOps
+(`CONTROL_AUDIO_PARTIAL`, MODE_FOREGROUND, 5 s settle time) and holds no media FGS is muted.
+Firefox keeps a media FGS, Chrome often does not.
+
+On a desktop that is wrong, so gts7l sets `ro.config.audio_hardening_override=disable`
+(system_ext), which `tools/patches/aosp17-audio-hardening-override-prop.patch` (apply in
+`aosp/frameworks/base`) reads into AudioService's hardening override: the same state as
+`adb shell cmd audio set-hardening disable`, sent to audioserver at every audioserver start.
+Check: `dumpsys audio | grep mHardeningOverride` prints 1.
+
 ## Follow-ups (not done: check only)
 
 - Load the audio modules in the image: put the ASoC/qdsp6/CS35L41/LPASS modules (with their
