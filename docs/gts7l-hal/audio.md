@@ -474,6 +474,13 @@ owners instead of taking focus from them; calls still take it from all. AudioSer
 once at boot (Settings.System `multi_audio_focus_enabled` wins when set). Check:
 `dumpsys audio | grep "Multi Audio Focus"` prints true.
 
+Then Chrome crackled while Firefox played fine: the HAL's 40 ms latency made the mixer period
+2048 frames (42.7 ms), but Chrome's AAudio buffer is 1920 frames (reduced buffer), smaller
+than one period, so it underran on every cycle (222720 underrun frames in
+`dumpsys media.audio_flinger`). gts7l sets `ro.vendor.audio.pc.latency_ms=20` (vendor), which
+`config.rs` reads for the board's own PCMs (HDMI and the null device stay at 40 ms): the
+period is 1024 frames and Chrome's track shows 0 underruns. Check: `HAL frame count: 1024`.
+
 ## Follow-ups (not done: check only)
 
 - Load the audio modules in the image: put the ASoC/qdsp6/CS35L41/LPASS modules (with their

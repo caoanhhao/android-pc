@@ -179,6 +179,9 @@ PRODUCT_COPY_FILES += \
     $(GTS7L_DEVICE_DIR)/audio_mixer_setup.conf:$(TARGET_COPY_OUT_VENDOR)/etc/audio_mixer_setup.conf
 # The microphone is on MultiMedia2 (PCM 1), the speakers on MultiMedia1 (PCM 0).
 PRODUCT_VENDOR_PROPERTIES += ro.vendor.audio.pc.capture_device=1
+# 20 ms bursts instead of 40: the mixer then runs every 1024 frames, and Chrome's ~40 ms AAudio
+# buffer no longer underruns at every period (crackling with two apps playing).
+PRODUCT_VENDOR_PROPERTIES += ro.vendor.audio.pc.latency_ms=20
 # Apps in covered or minimized desktop windows keep their sound: AOSP 17's audio hardening mutes
 # background playback without a media FGS (Chrome behind Firefox went silent).
 # tools/patches/aosp17-audio-hardening-override-prop.patch reads this in AudioService.
