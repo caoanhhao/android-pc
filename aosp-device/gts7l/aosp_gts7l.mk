@@ -95,9 +95,53 @@ PRODUCT_VENDOR_PROPERTIES += \
 PRODUCT_VENDOR_PROPERTIES += \
     debug.mesa.tu.debug=sysmem,nolrz,noubwc
 # No ir3 shader preambles: a fragment shader whose preamble queries a texture size (getsize)
-# now and then hung the a650 on a full-screen downsample draw (docs/gts7l.md §30).
+# now and then hung the a650 on a full-screen downsample draw (docs/gts7l.md §30). No early
+# preambles either: the UBO-push preambles left over still ran early and the a650 hung the same
+# way on one of them (§32); Mesa already keeps a660 off early preambles for a hardware quirk.
 PRODUCT_VENDOR_PROPERTIES += \
-    debug.mesa.ir3.shader.debug=nopreamble
+    debug.mesa.ir3.shader.debug=nopreamble,noearlypreamble
+# lmkd: zram compresses game data about 2.1x here (4.3x for idle system pages), but lmkd's
+# default ratio of 1 counts free swap as no more than the easily available RAM, so under load
+# it saw swap as low and killed down to the foreground game; its pressure-after-kill path also reaches adj 0. Where Winds Meet died at
+# login both ways (docs/gts7l.md §33). The kernel OOM killer stays the last resort.
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.lmk.swap_compression_ratio=2 \
+    ro.lmk.pressure_after_kill_min_score=201
+# Swap instead of kills (docs/gts7l.md §34): 8 GiB of swap so hidden apps stay alive. mmd sets
+# up an 8 GiB lz4 zram at boot completion, recompresses pages idle for 10-30 min with zstd, and
+# writes pages idle for 15-30 min (and incompressible ones) to an 8 GiB file on /data, at most
+# 8 GiB a day; only what is not written back takes RAM. ActivityManager also writes back each
+# app it compacts (com.android.server.am.enable_zram_writeback). lmkd behaves like Linux with swap:
+# no kills for low free memory (lowmem_min_oom_score above 1000) or page cache thrashing; it kills
+# only when under 5% of swap is left or the device stalls (PSI complete stall), and the kernel
+# OOM killer stays the last resort.
+PRODUCT_VENDOR_PROPERTIES += \
+    ro.lmk.lowmem_min_oom_score=1001 \
+    ro.lmk.swap_free_low_percentage=5 \
+    ro.lmk.thrashing_limit=1000 \
+    ro.lmk.thrashing_limit_critical=2000 \
+    mmd.zram.enabled=true \
+    mmd.zram.size=8589934592 \
+    mmd.zram.comp_algorithm=lz4 \
+    mmd.zram.recompression.enabled=true \
+    mmd.zram.recompression.algorithm=zstd \
+    mmd.zram.recompression.backoff_seconds=300 \
+    mmd.zram.recompression.min_idle_seconds=600 \
+    mmd.zram.recompression.max_idle_seconds=1800 \
+    mmd.zram.writeback.enabled=true \
+    mmd.zram.writeback.device_size=8589934592 \
+    mmd.zram.writeback.huge.enabled=true \
+    mmd.zram.writeback.backoff_seconds=300 \
+    mmd.zram.writeback.min_idle_seconds=900 \
+    mmd.zram.writeback.max_idle_seconds=1800 \
+    mmd.zram.writeback.max_bytes=1073741824 \
+    mmd.zram.writeback.max_bytes_per_day=8589934592
+# system_server asks mmd for maintenance every 10 min, also while the screen is on (the default
+# waits an hour and for device idle, which never comes during a game).
+PRODUCT_SYSTEM_PROPERTIES += \
+    mm.zram.maintenance.first_delay_seconds=600 \
+    mm.zram.maintenance.periodic_delay_seconds=600 \
+    mm.zram.maintenance.require_device_idle=false
 # Mesa exposes GL_ANDROID_extension_pack_es31a on the a650, as stock declares: Play hides
 # apps that require opengles.aep (Genshin Impact) without it.
 PRODUCT_COPY_FILES += \

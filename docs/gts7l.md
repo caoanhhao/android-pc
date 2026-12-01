@@ -2273,3 +2273,105 @@ That is a separate question.
 
 Even with the fix, a 5 V port gives at most about 15 W. A heavy game such as Where Winds Meet
 can still draw more than that, so use the wall charger (PD, 9 V) for long sessions.
+
+## 32. GPU hang in Where Winds Meet again, with `nopreamble` (2026-12-01)
+
+Build 20261201.0215, kernel #69: the game lost its device after ~18 min of play
+(started 05:56, hang 06:14:49). Not a reset and not lmkd: the kernel logged
+`gpu fault ring 0 ... status 00E794E7` and `hangcheck recover`, offending task the game's
+render thread; 300 ms later the game's crash handler caught `sig=5` (SIGTRAP, its own trap
+after `VK_ERROR_DEVICE_LOST`) and died. Every earlier fix was in effect: `max_map_count`
+1048576, 3 GiB zram, 39-bit VA, `RBBM_INTERFACE_HANG_INT_CNTL` 0x40cfffff (§29),
+`debug.mesa.ir3.shader.debug=nopreamble` (§30). Evidence in
+`out/gts7l/wwm-crash-20261201-0614/` (devcoredump, crashdec output, logcat).
+
+The dump (crashdec run with `-f FILE`; it reads stdin otherwise) has the same `RBBM_STATUS`
+0x00e794e7 as §30's 22:26 hang, but a different draw: the CP is inside a sysmem IB2 with
+0x1a9 of 0x8e9 dwords left, just past the third of three identical indexed draws (trilist,
+24 indices) of one 132-instruction lighting fragment shader. `nopreamble` did its job: no
+shader has hoisted uniform code or `getsize` any more. But ir3 still emits a preamble to push
+UBO ranges into consts (`shps`, `getone`, `mova1`, `ldc.k`, `shpe`; Turnip sets
+`push_ubo_with_preamble`), and since such a preamble uses no GPRs it runs as an **early**
+preamble (`SP_PS_CNTL_0.EARLYPREAMBLE`, `SP_VS_CNTL_0.EARLYPREAMBLE`). a650 is Mesa's
+`a6xx_gen3`, which turns early preambles on; `a6xx_gen4` (a660) keeps them off because of a
+hardware quirk.
+
+Change: `debug.mesa.ir3.shader.debug=nopreamble,noearlypreamble`. The UBO pushes then run as
+late preambles. The flag is in Turnip's shader cache key, so shaders are rebuilt. Set at
+runtime on the tablet on 2026-12-01 06:26 for a play test (lost on reboot; the vendor
+property in `aosp_gts7l.mk` keeps it from the next build).
+Two more hangs that morning (06:23, 06:31, same `RBBM_STATUS` but 0x00e795e7) came from
+game processes whose Vulkan device was created before the property changed, so they still ran
+with `nopreamble` alone.
+
+Not proven: §30's hung shader had a late preamble, so early preambles cannot be the whole
+story. If the hang comes back with this flag, the next step is no preambles at all
+(`nouboopt` as well, UBOs read with `ldc` in the shader), at a larger shader cost.
+
+## 33. Where Winds Meet killed by lmkd at login (2026-12-01)
+
+The game died within a minute of pressing login twice (06:25:47 and 07:15:42, the second with
+§32's flags). No crash handler, no GPU fault: lmkd killed it (`oom_score_adj` 50 and 0, RSS
+1.8 and 2.2 GB) after killing everything else, while zram still had 2.1-2.5 GB of its 3 GiB
+free. Kill reasons, in order:
+
+- `min watermark is breached and swap is low (61924kB < 314572kB)`: lmkd takes free swap as
+  `min(SwapFree, easily available RAM x ro.lmk.swap_compression_ratio)`, and the default ratio
+  is 1, so whenever RAM is low swap looks low too and the kill floor drops to adj 0. zram here
+  compresses about 4.3x (`mm_stat`: 414 MB stored in 96 MB, lzo-rle).
+- `min watermark is breached even after kill`: after any kill, if free memory is still under
+  the low watermark, lmkd kills down to `ro.lmk.pressure_after_kill_min_score` (default 0).
+  The game allocates faster than kswapd and zram reclaim while it loads the world.
+
+Change (vendor properties in `aosp_gts7l.mk`): `ro.lmk.swap_compression_ratio=3` (below the
+measured ratio) and `ro.lmk.pressure_after_kill_min_score=201` (foreground, visible and
+perceptible apps are no longer killed on that path; the kernel OOM killer remains for a real
+exhaustion). Both set at runtime on 2026-12-01 07:18 (`setprop` works because the properties
+were unset, then `setprop lmkd.reinit 1`) for a play test.
+
+## 34. Swap instead of kills: 8 GiB of swap through mmd, lmkd like Linux (2026-12-01)
+
+Goal (the user's): an app the user leaves is swapped out and waits, as on desktop Linux, instead
+of being killed and losing its state.
+
+Swap (`aosp_gts7l.mk`, `mmd.zram.*` and `mm.zram.maintenance.*` properties):
+- AOSP 17's memory daemon `mmd` sets up zram0 once boot completes: 8 GiB, lz4, zstd as the
+  recompression algorithm for pages idle 10-30 min, and an 8 GiB writeback file on /data
+  (`/data/per_boot/zram/zram_swap`, on a loop device) for pages idle 15-30 min and for
+  incompressible ones, at most 1 GiB a round and 8 GiB a day. Only what is not written back
+  takes RAM. The `mmd_enabled` aconfig flag is on in this build; `mmd.zram.enabled` was not.
+- init's docs require dropping the fstab zram entry and `swapon_all` when mmd owns zram; both
+  are gone (`fstab.gts7l`, `init.gts7l.rc`).
+- system_server (`StorageManagerService` -> `ZramMaintenance`) schedules mmd's maintenance only
+  at system ready, and only when `mmd.zram.enabled` is set by then; the properties make it run
+  every 10 min and without waiting for device idle, which never comes during a game.
+- Kernel: `CONFIG_ZRAM_TRACK_ENTRY_ACTIME=y` (fragment) so mmd knows page ages; without it mmd
+  marks everything idle at start and waits one idle period ("untracked idle page marker").
+- Not available: ActivityManager's per-app writeback after compaction
+  (`com.android.server.am.enable_zram_writeback`, on) needs the Android common kernel's
+  `ZRAM_ANDROID_IOC_*` ioctls on `/dev/block/zram0`; mainline 7.3 has none, so mmd reports
+  `supportsProcessMemoryZramOps` false and only idle writeback runs. Porting those zram patches
+  is a separate job.
+- SELinux: `mmd_setup` reads the UFS queue's `nr_tags` (denied, logged only because the device
+  is permissive). If the device goes enforcing, set `mmd.zram.writeback.use_nr_tags_prop` and
+  `mmd.zram.writeback.nr_tags` instead, or allow the read in vendor policy.
+
+lmkd (`ro.lmk.*`): kills only near the end of swap or on a stalled device, otherwise the kernel
+swaps:
+- `lowmem_min_oom_score=1001`: no kills of cached apps for free memory under the high
+  watermark (17 of the 18 kills from boot to 07:39 were this, with 37-82% of swap free).
+- `thrashing_limit=1000`, `thrashing_limit_critical=2000`: no kills for page cache refaults.
+- `swap_compression_ratio=2` (measured 2.1x for game data, §33) and
+  `swap_free_low_percentage=5`: swap counts as low under ~410 MB, so cached apps go before the
+  device stalls.
+- `pressure_after_kill_min_score=201` (§33). Left in place: the PSI complete-stall kill
+  ("device is not responding"), which picks the highest `oom_score_adj` first, and the kernel
+  OOM killer.
+
+Tried at runtime on build 20261201.0215 (07:54, after a 32 min Where Winds Meet session with no
+crash and no kill on §32-§33's properties): game stopped, `swapoff` and zram reset, properties
+set, `start mmd_setup`. Result: zram0 8 GiB lz4, `recomp_algorithm` zstd, `backing_dev`
+`/dev/block/loop52`, `mmd.status.zram.writeback.device_size` 8589934592, mmd running and
+answering `isZramMaintenanceSupported` true. Periodic maintenance starts only after a boot with
+the properties in the image. lmkd ran with ratio 3 and 3% until then (read-only properties
+cannot be changed after being set).

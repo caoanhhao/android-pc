@@ -60,6 +60,3 @@ service vendor.bluetooth-gts7l /vendor/bin/hw/android.hardware.bluetooth-service
     user bluetooth
     group bluetooth net_admin net_bt_admin
     task_profiles HighPerformance
-
-on property:sys.boot_completed=1
-    swapon_all /vendor/etc/fstab.gts7l
