@@ -2328,3 +2328,50 @@ measured ratio) and `ro.lmk.pressure_after_kill_min_score=201` (foreground, visi
 perceptible apps are no longer killed on that path; the kernel OOM killer remains for a real
 exhaustion). Both set at runtime on 2026-12-01 07:18 (`setprop` works because the properties
 were unset, then `setprop lmkd.reinit 1`) for a play test.
+
+## 34. Swap instead of kills: 8 GiB of swap through mmd, lmkd like Linux (2026-12-01)
+
+Goal (the user's): an app the user leaves is swapped out and waits, as on desktop Linux, instead
+of being killed and losing its state.
+
+Swap (`aosp_gts7l.mk`, `mmd.zram.*` and `mm.zram.maintenance.*` properties):
+- AOSP 17's memory daemon `mmd` sets up zram0 once boot completes: 8 GiB, lz4, zstd as the
+  recompression algorithm for pages idle 10-30 min, and an 8 GiB writeback file on /data
+  (`/data/per_boot/zram/zram_swap`, on a loop device) for pages idle 15-30 min and for
+  incompressible ones, at most 1 GiB a round and 8 GiB a day. Only what is not written back
+  takes RAM. The `mmd_enabled` aconfig flag is on in this build; `mmd.zram.enabled` was not.
+- init's docs require dropping the fstab zram entry and `swapon_all` when mmd owns zram; both
+  are gone (`fstab.gts7l`, `init.gts7l.rc`).
+- system_server (`StorageManagerService` -> `ZramMaintenance`) schedules mmd's maintenance only
+  at system ready, and only when `mmd.zram.enabled` is set by then; the properties make it run
+  every 10 min and without waiting for device idle, which never comes during a game.
+- Kernel: `CONFIG_ZRAM_TRACK_ENTRY_ACTIME=y` (fragment) so mmd knows page ages; without it mmd
+  marks everything idle at start and waits one idle period ("untracked idle page marker").
+- Not available: ActivityManager's per-app writeback after compaction
+  (`com.android.server.am.enable_zram_writeback`, on) needs the Android common kernel's
+  `ZRAM_ANDROID_IOC_*` ioctls on `/dev/block/zram0`; mainline 7.3 has none, so mmd reports
+  `supportsProcessMemoryZramOps` false and only idle writeback runs. Porting those zram patches
+  is a separate job.
+- SELinux: `mmd_setup` reads the UFS queue's `nr_tags` (denied, logged only because the device
+  is permissive). If the device goes enforcing, set `mmd.zram.writeback.use_nr_tags_prop` and
+  `mmd.zram.writeback.nr_tags` instead, or allow the read in vendor policy.
+
+lmkd (`ro.lmk.*`): kills only near the end of swap or on a stalled device, otherwise the kernel
+swaps:
+- `lowmem_min_oom_score=1001`: no kills of cached apps for free memory under the high
+  watermark (17 of the 18 kills from boot to 07:39 were this, with 37-82% of swap free).
+- `thrashing_limit=1000`, `thrashing_limit_critical=2000`: no kills for page cache refaults.
+- `swap_compression_ratio=2` (measured 2.1x for game data, §33) and
+  `swap_free_low_percentage=5`: swap counts as low under ~410 MB, so cached apps go before the
+  device stalls.
+- `pressure_after_kill_min_score=201` (§33). Left in place: the PSI complete-stall kill
+  ("device is not responding"), which picks the highest `oom_score_adj` first, and the kernel
+  OOM killer.
+
+Tried at runtime on build 20261201.0215 (07:54, after a 32 min Where Winds Meet session with no
+crash and no kill on §32-§33's properties): game stopped, `swapoff` and zram reset, properties
+set, `start mmd_setup`. Result: zram0 8 GiB lz4, `recomp_algorithm` zstd, `backing_dev`
+`/dev/block/loop52`, `mmd.status.zram.writeback.device_size` 8589934592, mmd running and
+answering `isZramMaintenanceSupported` true. Periodic maintenance starts only after a boot with
+the properties in the image. lmkd ran with ratio 3 and 3% until then (read-only properties
+cannot be changed after being set).
