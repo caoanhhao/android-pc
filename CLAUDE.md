@@ -2,13 +2,6 @@
 
 Plan: `PLAN.md` (AOSP 17 on a real x86_64 PC, Rust HALs).
 
-## Git
-
-- Before editing any file, pull `main`: `git pull --ff-only origin main` (in a
-  worktree branch: `git fetch origin main && git merge origin/main main`). Resolve
-  conflicts first, then edit. The SessionStart hook `.claude/hooks/main-sync.sh` does
-  this once per new session (fetch, then fast-forward or merge; it never blocks).
-
 ## Builds (the machine hangs otherwise)
 
 - Merge `main` before building.
