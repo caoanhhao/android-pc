@@ -137,8 +137,9 @@ PRODUCT_VENDOR_PROPERTIES += \
     mmd.zram.writeback.max_bytes=1073741824 \
     mmd.zram.writeback.max_bytes_per_day=8589934592
 # system_server asks mmd for maintenance every 10 min, also while the screen is on (the default
-# waits an hour and for device idle, which never comes during a game).
-PRODUCT_SYSTEM_PROPERTIES += \
+# waits an hour and for device idle, which never comes during a game). In system_ext:
+# generic_system.mk's artifact path check rejects device properties in system.
+PRODUCT_SYSTEM_EXT_PROPERTIES += \
     mm.zram.maintenance.first_delay_seconds=600 \
     mm.zram.maintenance.periodic_delay_seconds=600 \
     mm.zram.maintenance.require_device_idle=false
