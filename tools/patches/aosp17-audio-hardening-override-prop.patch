@@ -1,0 +1,24 @@
+diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
+index 45576af37..263cbe69e 100644
+--- a/services/core/java/com/android/server/audio/AudioService.java
++++ b/services/core/java/com/android/server/audio/AudioService.java
+@@ -1386,7 +1386,18 @@ public class AudioService extends IAudioService.Stub
+     // Tracks the API/shell override of hardening enforcement used for debugging
+     // When this is set to true, enforcement is on regardless of flag state and any specific
+     // exemptions in place for compat purposes.
+-    private final AtomicInteger mHardeningOverride = new AtomicInteger(HardeningOverride.DEFAULT);
++    // A device can preset it with ro.config.audio_hardening_override=disable: on a desktop, apps
++    // in covered or minimized windows keep playing audio.
++    private final AtomicInteger mHardeningOverride =
++            new AtomicInteger(getHardeningOverrideFromProperty());
++
++    private static int getHardeningOverrideFromProperty() {
++        return switch (SystemProperties.get("ro.config.audio_hardening_override", "")) {
++            case "disable" -> HardeningOverride.DISABLE;
++            case "enable" -> HardeningOverride.ENABLE;
++            default -> HardeningOverride.DEFAULT;
++        };
++    }
+ 
+     // Defines the format for the connection "address" for ALSA devices
+     public static String makeAlsaAddressString(int card, int device) {

@@ -80,6 +80,24 @@ fn preferred_devices() -> cards::Preferred {
     cards::Preferred::default()
 }
 
+/// The board's latency for its own PCMs (`ro.vendor.audio.pc.latency_ms`), else [`LATENCY_MS`].
+/// It sets the framework's mixer period: clients whose buffer (AAudio's reduced buffer in
+/// Chrome, about 40 ms) is not well above it underrun at every period.
+fn board_latency_ms() -> i32 {
+    #[cfg(target_os = "android")]
+    {
+        use rustutils::android::system_properties;
+        system_properties::read("ro.vendor.audio.pc.latency_ms")
+            .ok()
+            .flatten()
+            .and_then(|value| value.trim().parse::<i32>().ok())
+            .filter(|ms| (5..=200).contains(ms))
+            .unwrap_or(LATENCY_MS)
+    }
+    #[cfg(not(target_os = "android"))]
+    LATENCY_MS
+}
+
 /// Logs the monitor state of every HDMI pin of `card` (`/proc/asound/card<N>/eld#*`).
 fn log_eld(card: u32) {
     let Ok(entries) = std::fs::read_dir(format!("/proc/asound/card{card}")) else { return };
@@ -155,7 +173,7 @@ impl Endpoint {
         let endpoint = Self {
             pcm: Some(address),
             caps: Capabilities { formats, ..caps },
-            nominal_latency_ms: if virtual_card { VIRTUAL_LATENCY_MS } else { LATENCY_MS },
+            nominal_latency_ms: if virtual_card { VIRTUAL_LATENCY_MS } else { board_latency_ms() },
             description: info.to_string(),
         };
         info!("{direction:?}: {} {:?}", endpoint.description, endpoint.caps);

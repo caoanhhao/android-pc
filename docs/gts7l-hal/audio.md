@@ -449,6 +449,38 @@ SELinux: the FMQ memfd is labelled `tmpfs`, so `hal_audio_default` and `bluetoot
 `androidboot.selinux=permissive`, so they do not block anything today; an enforcing build
 needs them looked at.
 
+## 7. Two apps at once (background playback)
+
+AudioFlinger mixes every app into the one primary MIXER thread (`AudioOut_D`); the HAL's single
+primary stream is enough (2026-12-01: WWM and `com.android.music` played together, 2 active
+tracks on that thread). Chrome went silent as soon as Firefox covered its window:
+`dumpsys audio` "## Hardening enforcement" showed `AudioHardening background playback muted for
+com.android.chrome ... level: partial`. AOSP 17 enables `com.android.media.audio.hardening_*`
+(read-only flags): a track of an app whose uid is not foreground for AppOps
+(`CONTROL_AUDIO_PARTIAL`, MODE_FOREGROUND, 5 s settle time) and holds no media FGS is muted.
+Firefox keeps a media FGS, Chrome often does not.
+
+On a desktop that is wrong, so gts7l sets `ro.config.audio_hardening_override=disable`
+(system_ext), which `tools/patches/aosp17-audio-hardening-override-prop.patch` (apply in
+`aosp/frameworks/base`) reads into AudioService's hardening override: the same state as
+`adb shell cmd audio set-hardening disable`, sent to audioserver at every audioserver start.
+Check: `dumpsys audio | grep mHardeningOverride` prints 1.
+
+With hardening off Firefox still paused when Chrome started: Chrome asks for media focus
+(AUDIOFOCUS_GAIN) and Firefox, the focus owner, gets AUDIOFOCUS_LOSS and pauses. AOSP 17 has
+desktop multi audio focus (flag `audio_focus_desktop`, enabled): with
+`config_multi_audio_focus_enabled_default` true (gts7l rro/) a media GAIN joins the focus
+owners instead of taking focus from them; calls still take it from all. AudioService reads it
+once at boot (Settings.System `multi_audio_focus_enabled` wins when set). Check:
+`dumpsys audio | grep "Multi Audio Focus"` prints true.
+
+Then Chrome crackled while Firefox played fine: the HAL's 40 ms latency made the mixer period
+2048 frames (42.7 ms), but Chrome's AAudio buffer is 1920 frames (reduced buffer), smaller
+than one period, so it underran on every cycle (222720 underrun frames in
+`dumpsys media.audio_flinger`). gts7l sets `ro.vendor.audio.pc.latency_ms=20` (vendor), which
+`config.rs` reads for the board's own PCMs (HDMI and the null device stay at 40 ms): the
+period is 1024 frames and Chrome's track shows 0 underruns. Check: `HAL frame count: 1024`.
+
 ## Follow-ups (not done: check only)
 
 - Load the audio modules in the image: put the ASoC/qdsp6/CS35L41/LPASS modules (with their
