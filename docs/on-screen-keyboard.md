@@ -174,8 +174,23 @@ gts7l, build `eng.caoanh.20261202.2242` (main e0df69a), checked by the user on 2
   not, offers "Show on-screen keyboard", which opens LatinIME with its keys.
 
 - Brave: the item is offered in the address bar (`UrlBar` is an Android `EditText`), not in
-  web page fields (Chromium's own floating menu). Hence the `ActionModeController` part, not
-  yet checked on the tablet.
+  web page fields (Chromium's own floating menu). Hence the `ActionModeController` part.
+
+gts7l, test build `eng.caoanh.20261203.0030` (the `ActionModeController` part), checked over adb
+on 2026-12-03 with the cover detached and a USB keyboard emulated through `/system/bin/uinput`
+(`"bus":"usb"`, so it counts as an external alphabetic keyboard; the configuration turned
+`qwerty`):
+
+- Brave, google.com's search field (a web page field): a long press on the text shows Cut,
+  Copy, Paste, Select all, "Show on-screen keyboard"; a long press beside the text (no
+  selection) shows Paste, Select all and the item. Choosing it opens LatinIME with its keys
+  (logcat: `ActionMode: android-pc: show on-screen keyboard for ...`, then the
+  `InputMethodService` line). A later tap on the same field opens the keys again.
+- Known rough edges: in the first run Brave hid the keyboard about 0.3 s after it opened
+  (a `hideSoftInput` from Brave; not seen again in the next runs, cause not found). After
+  Escape presses that hid the IME window while IMMS and the app still counted it as shown,
+  choosing the item did nothing (both show requests were cancelled as already visible); a tap
+  on the field brought the keys back.
 
 Not covered: Compose fields. Not run yet on Waydroid (the "no keyboard" case there needs
 `wayland_keyboard` disabled with `service call input 5 i32 <device id>`).
