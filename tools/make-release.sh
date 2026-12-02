@@ -289,9 +289,6 @@ webcam. Other UEFI x86_64 PCs may boot; NVIDIA GPUs other than Ada (RTX 40) are 
 ${wd_note}
 ## Known issues
 
-- Delta Force crashes about 22 s after start (in \`libUE4.so\`).
-- Not yet checked on the real PC: Wi-Fi hotspot, Bluetooth audio and pairing round-trip,
-  Play Integrity (at most basic integrity with microG).
 - userdebug build, SELinux permissive, signed with AOSP's public test keys (AVB and APKs):
   anyone can sign an image this stick accepts. Not for devices holding sensitive data.
 
