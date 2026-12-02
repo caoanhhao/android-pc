@@ -2502,5 +2502,10 @@ ramdisk), runs `gts7l-image.sh` and requires `kind=main` at that commit, copies 
 to go off (`--now` skips; up to 4 h), `adb reboot recovery` into the bring-up shell and
 `gts7l-android-flash.sh --yes --keep-data`.
 
-Not done yet: the first run rebuilds all four parts (no stamps exist); it has not run on the
-tablet yet.
+Firmware is not built from git: `tools/gts7l-firmware.sh` reads this tablet's stock dumps, and
+the stock `vendor.img` (`gts7l-stock/ap/super/vendor.img`, from the Odin package) is no longer on
+this host (2026-12-02; it was in the deleted `../android-pc-gts7l`). So the firmware id is the
+list of `firmware-name` values in the built DTB, and without `vendor.img` main-update keeps
+`out/gts7l/firmware` when its `MANIFEST.tsv` covers every name. A DTB that names new firmware
+needs the Odin package again (`GTS7L_STOCK_VENDOR`). After a change to `gts7l-firmware.sh` itself,
+run it by hand.

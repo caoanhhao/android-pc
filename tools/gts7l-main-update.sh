@@ -161,7 +161,15 @@ for part in kernel firmware mesa recovery; do
     wait_builds
     case $part in
         kernel)   flock "$BUILD_LOCK" "$SRC/tools/gts7l-kernel.sh" ;;
-        firmware) flock "$BUILD_LOCK" "$SRC/tools/gts7l-firmware.sh" ;;
+        firmware)
+            # The stock vendor.img it reads may be gone (it is not in git): keep a tree that
+            # still covers the DTB.
+            if gts7l_firmware_covers && ! [[ -f ${GTS7L_STOCK_VENDOR:-$MAIN/gts7l-stock/ap/super/vendor.img} ]]; then
+                log "firmware: no stock vendor.img; the existing tree covers every firmware-name of the DTB, kept"
+                gts7l_stamp_write firmware
+            else
+                flock "$BUILD_LOCK" "$SRC/tools/gts7l-firmware.sh"
+            fi ;;
         mesa)     flock "$BUILD_LOCK" "$SRC/tools/gts7l-mesa.sh" ;;
         recovery) bb=$(busybox)
                   flock "$BUILD_LOCK" env GTS7L_BRINGUP_OUT="$K/recovery" "$SRC/tools/gts7l-bringup.sh" --firmware "$bb" ;;
