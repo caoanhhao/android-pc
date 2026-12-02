@@ -44,8 +44,20 @@ on init
     mkdir /config/usb_gadget/g1/configs/b.1 0777 shell shell
     mkdir /config/usb_gadget/g1/configs/b.1/strings/0x409 0770 shell shell
     write /config/usb_gadget/g1/configs/b.1/MaxPower 500
+    # Microsoft OS descriptors, so Windows binds WinUSB to the adb interface without a
+    # driver: adbd's FunctionFS descriptors carry the "WINUSB" compatible ID and the ADB
+    # DeviceInterfaceGUID, the MTP server's carry "MTP"; the gadget only answers Windows'
+    # string 0xEE query with os_desc/use=1 and the configuration linked here. Windows
+    # caches that answer per VID/PID/bcdDevice (usbflags\18D1<PID><bcdDevice>, "osvc"),
+    # so bcdDevice is fixed here: it defaulted to the kernel version (0x0703), and a host
+    # that saw 0x0703 without OS descriptors would never ask again.
+    write /config/usb_gadget/g1/bcdDevice 0x0100
+    write /config/usb_gadget/g1/os_desc/b_vendor_code 0x1
+    write /config/usb_gadget/g1/os_desc/qw_sign MSFT100
+    write /config/usb_gadget/g1/os_desc/use 1
     symlink /config/usb_gadget/g1/functions/acm.gs8 /config/usb_gadget/g1/configs/b.1/f8
     symlink /config/usb_gadget/g1/functions/ncm.gs9 /config/usb_gadget/g1/configs/b.1/f9
+    symlink /config/usb_gadget/g1/configs/b.1 /config/usb_gadget/g1/os_desc/b.1
     # The USB HAL runs as system: what it writes and the directories it links and creates in.
     chown system system /config/usb_gadget/g1/UDC
     chown system system /config/usb_gadget/g1/idProduct

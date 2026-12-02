@@ -1,0 +1,172 @@
+From b3594612ae3362bd070ba22c9f7464cff438fbff Mon Sep 17 00:00:00 2001
+From: caoanhhao <caoanhhao2@gmail.com>
+Date: Wed, 2 Dec 2026 12:23:27 +0700
+Subject: [PATCH] usb: dwc3: gadget: keep the system awake while a host drives
+ the bus
+
+System suspend stops the controller and drops the pull-up, so a host
+sees the device leave whenever userspace lets the system suspend (screen
+off, off-mode charging). On gts7l with the screen off Android suspended
+and resumed about twice a second (13297 suspends in 4.5 h): the host
+reset the port, the device enumerated as 18d1:4ee7 and was gone again
+10-200 ms later, with "device descriptor read/64, error -110" and
+"device not accepting address, error -71" in between. Linux and Windows
+hosts kept finding and losing the device; adb never stayed up.
+
+Hold a wakeup source from the bus reset until the host goes away: a
+disconnect event, the pull-up dropped (UDC unbound, function switch),
+gadget stop, or the role switch leaving device mode (Type-C detach).
+A bus suspend from the host (Windows selective suspend) keeps it, since
+the device must answer resume signalling. A charger that never resets
+the bus never takes it. Vendor glue drivers (dwc3-msm) hold a wakelock
+for a whole peripheral session in the same way.
+
+caoanhhao used AI to code
+---
+ drivers/usb/dwc3/core.h   |  5 +++++
+ drivers/usb/dwc3/drd.c    |  4 ++++
+ drivers/usb/dwc3/gadget.c | 34 ++++++++++++++++++++++++++++++++++
+ 3 files changed, 43 insertions(+)
+
+diff --git a/drivers/usb/dwc3/core.h b/drivers/usb/dwc3/core.h
+index f3dabb37f..f5d9a3349 100644
+--- a/drivers/usb/dwc3/core.h
++++ b/drivers/usb/dwc3/core.h
+@@ -1230,6 +1230,8 @@ struct dwc3 {
+ 
+ 	struct usb_gadget	*gadget;
+ 	struct usb_gadget_driver *gadget_driver;
++	/* held while a host drives the bus, so the system does not suspend under it */
++	struct wakeup_source	*gadget_ws;
+ 
+ 	const struct dwc3_glue_ops	*glue_ops;
+ 
+@@ -1696,6 +1698,7 @@ int dwc3_send_gadget_generic_command(struct dwc3 *dwc, unsigned int cmd,
+ 		u32 param);
+ void dwc3_gadget_clear_tx_fifos(struct dwc3 *dwc);
+ void dwc3_remove_requests(struct dwc3 *dwc, struct dwc3_ep *dep, int status);
++void dwc3_gadget_relax(struct dwc3 *dwc);
+ #else
+ static inline int dwc3_gadget_init(struct dwc3 *dwc)
+ { return 0; }
+@@ -1717,6 +1720,8 @@ static inline int dwc3_send_gadget_generic_command(struct dwc3 *dwc,
+ { return 0; }
+ static inline void dwc3_gadget_clear_tx_fifos(struct dwc3 *dwc)
+ { }
++static inline void dwc3_gadget_relax(struct dwc3 *dwc)
++{ }
+ #endif
+ 
+ #if IS_ENABLED(CONFIG_USB_DWC3_DUAL_ROLE)
+diff --git a/drivers/usb/dwc3/drd.c b/drivers/usb/dwc3/drd.c
+index f3e37d383..e329b9ab0 100644
+--- a/drivers/usb/dwc3/drd.c
++++ b/drivers/usb/dwc3/drd.c
+@@ -468,6 +468,10 @@ static int dwc3_usb_role_switch_set(struct usb_role_switch *sw,
+ 		break;
+ 	}
+ 
++	/* Detached (or now a host): no peripheral session to keep awake for */
++	if (role != USB_ROLE_DEVICE)
++		dwc3_gadget_relax(dwc);
++
+ 	dwc3_pre_set_role(dwc, role);
+ 	dwc3_set_mode(dwc, mode);
+ 	return 0;
+diff --git a/drivers/usb/dwc3/gadget.c b/drivers/usb/dwc3/gadget.c
+index ee8372356..1a7255d64 100644
+--- a/drivers/usb/dwc3/gadget.c
++++ b/drivers/usb/dwc3/gadget.c
+@@ -14,6 +14,7 @@
+ #include <linux/spinlock.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
++#include <linux/pm_wakeup.h>
+ #include <linux/interrupt.h>
+ #include <linux/io.h>
+ #include <linux/list.h>
+@@ -2832,6 +2833,7 @@ static int dwc3_gadget_pullup(struct usb_gadget *g, int is_on)
+ 	 * halted/stopped during runtime suspend.
+ 	 */
+ 	if (!is_on) {
++		dwc3_gadget_relax(dwc);
+ 		pm_runtime_barrier(dwc->dev);
+ 		if (pm_runtime_suspended(dwc->dev))
+ 			return 0;
+@@ -3087,6 +3089,7 @@ static int dwc3_gadget_stop(struct usb_gadget *g)
+ 	spin_unlock_irqrestore(&dwc->lock, flags);
+ 
+ 	free_irq(dwc->irq_gadget, dwc->ev_buf);
++	dwc3_gadget_relax(dwc);
+ 
+ 	return 0;
+ }
+@@ -4141,6 +4144,28 @@ static void dwc3_clear_stall_all_ep(struct dwc3 *dwc)
+ 	}
+ }
+ 
++/*
++ * A host that resets the bus holds the system awake until it goes away (disconnect, the
++ * pull-up dropped, the role switch leaving device mode). System suspend stops the
++ * controller and drops the pull-up, so without this a host sees the device leave every
++ * time userspace lets the system suspend (screen off, off-mode charging): it resets the
++ * port, the PHY's wakeup interrupt resumes the system, the device enumerates and is gone
++ * again a few ms later. Vendor glue drivers (dwc3-msm) hold a wakelock for a whole
++ * peripheral session in the same way. A bus suspend from the host (Windows selective
++ * suspend) keeps the lock: the device must answer the resume signalling.
++ */
++static void dwc3_gadget_stay_awake(struct dwc3 *dwc)
++{
++	if (dwc->gadget_ws)
++		__pm_stay_awake(dwc->gadget_ws);
++}
++
++void dwc3_gadget_relax(struct dwc3 *dwc)
++{
++	if (dwc->gadget_ws)
++		__pm_relax(dwc->gadget_ws);
++}
++
+ static void dwc3_gadget_disconnect_interrupt(struct dwc3 *dwc)
+ {
+ 	int			reg;
+@@ -4172,6 +4197,8 @@ static void dwc3_gadget_disconnect_interrupt(struct dwc3 *dwc)
+ 	 * interrupt to set dwc->connected to FALSE.
+ 	 */
+ 	pm_request_idle(dwc->dev);
++
++	dwc3_gadget_relax(dwc);
+ }
+ 
+ static void dwc3_gadget_reset_interrupt(struct dwc3 *dwc)
+@@ -4241,6 +4268,7 @@ static void dwc3_gadget_reset_interrupt(struct dwc3 *dwc)
+ 	 */
+ 	dwc3_stop_active_transfers(dwc);
+ 	dwc->connected = true;
++	dwc3_gadget_stay_awake(dwc);
+ 
+ 	reg = dwc3_readl(dwc, DWC3_DCTL);
+ 	reg &= ~DWC3_DCTL_TSTCTRL_MASK;
+@@ -4937,6 +4965,10 @@ int dwc3_gadget_init(struct dwc3 *dwc)
+ 		goto err5;
+ 	}
+ 
++	dwc->gadget_ws = wakeup_source_register(dwc->dev, "dwc3-gadget");
++	if (!dwc->gadget_ws)
++		dev_warn(dwc->dev, "no wakeup source: the system may suspend under a host\n");
++
+ 	if (DWC3_IP_IS(DWC32) && dwc->maximum_speed == USB_SPEED_SUPER_PLUS)
+ 		dwc3_gadget_set_ssp_rate(dwc->gadget, dwc->max_ssp_rate);
+ 	else
+@@ -4977,6 +5009,8 @@ void dwc3_gadget_exit(struct dwc3 *dwc)
+ 		return;
+ 
+ 	cancel_work_sync(&dwc->err_recovery_work);
++	wakeup_source_unregister(dwc->gadget_ws);
++	dwc->gadget_ws = NULL;
+ 	mutex_destroy(&dwc->connect_mutex);
+ 	dwc3_enable_susphy(dwc, true);
+ 	usb_del_gadget(dwc->gadget);
+-- 
+2.56.1
+

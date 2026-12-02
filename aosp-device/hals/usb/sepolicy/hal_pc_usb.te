@@ -15,3 +15,7 @@ allow hal_pc_usb configfs:dir { create rmdir };
 # vendor.usb.gadget.hal (taking the gadget over from init) and
 # persist.vendor.usb.gadget.acm (keep the ACM console in every configuration).
 set_prop(hal_pc_usb, vendor_pc_usb_prop)
+
+# The FunctionFS monitor checks for a daemon's endpoint files (ep1) before binding.
+allow hal_pc_usb functionfs:dir search;
+allow hal_pc_usb functionfs:file getattr;
