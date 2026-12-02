@@ -871,7 +871,7 @@ with stock. Read pages with `i2ctransfer -f -y 5 w3@0x01 0xff <addr[23:16]> <add
 `w1@0x01 <addr[7:0]> rN@0x01`, and set the page back to the event buffer (`0xff 0x02 0xfe`)
 afterwards: the driver reads 0x00 of whatever page is set.
 
-USB: the gadget drops whenever Android suspends (screen off); `svc power stayon true`,
+USB: the gadget drops whenever Android suspends (screen off; fixed in §35); `svc power stayon true`,
 `settings put system screen_off_timeout 2147483647` and `locksettings set-disabled true`
 keep it up (set on the tablet now). Long `adb shell` commands should run detached (`nohup`)
 and write a log.
@@ -2378,3 +2378,55 @@ set, `start mmd_setup`. Result: zram0 8 GiB lz4, `recomp_algorithm` zstd, `backi
 answering `isZramMaintenanceSupported` true. Periodic maintenance starts only after a boot with
 the properties in the image. lmkd ran with ratio 3 and 3% until then (read-only properties
 cannot be changed after being set).
+
+## 35. USB debugging flapping with the screen off: dwc3 wakelock, MS OS descriptors (2026-12-02)
+
+Symptom: with the tablet's screen off the host found and lost it in a loop (Linux and
+Windows), adb never stayed up, and the host's kernel log filled with errors. Host dmesg,
+build 20261201.1526: `18d1:4ee7` enumerated (`cdc_acm ... ttyACM0`), `USB disconnect` 10-200 ms
+later, then `device descriptor read/64, error -110`, `device not accepting address, error -71`,
+`can't set config #1, error -110`, about every 1-2 s for hours.
+
+Cause, from the tablet (`adb root`, while the screen was on):
+- `/sys/power/suspend_stats/success` 13297 after 4 h 28 min; dmesg `PM: suspend entry (s2idle)`
+  / `suspend exit` every ~0.6 s.
+- `/sys/power/pm_wakeup_irq` 217 = `PCIe PME` of `0000:01:00.0`, ath11k_pci (QCA6390 Wi-Fi):
+  13127 of the wakeups. That storm is a Wi-Fi problem of its own (open).
+- Mainline dwc3 stops the controller and drops the pull-up in system suspend, and nothing held
+  the system awake for a USB host (stock's dwc3-msm holds a wakelock for the whole peripheral
+  session). So each suspend was a disconnect; the host reset the port, the device came back for a
+  few ms and the next suspend dropped it again.
+
+Fixes:
+- Kernel patch 0332 (kernel #71): dwc3 holds a wakeup source `dwc3-gadget` from a bus reset
+  until a disconnect event, the pull-up going off (UDC unbound, function switch), gadget stop,
+  or the role switch leaving device mode (MAX77705 Type-C detach sets `USB_ROLE_NONE`). A bus
+  suspend from the host (Windows selective suspend) keeps it. A wall charger never resets the
+  bus and never takes it.
+- `init.gts7l.usb.rc`: Microsoft OS descriptors (`os_desc/use 1`, `qw_sign MSFT100`,
+  `b_vendor_code 0x1`, `configs/b.1` linked into `os_desc`). adbd's FunctionFS descriptors
+  already carry compatible ID `WINUSB` and the ADB `DeviceInterfaceGUID`
+  `{F72FE0D4-CBCB-407D-8814-9ED673D0DD6B}`, but the gadget never answered Windows' string 0xEE
+  query, so Windows needed Google's driver for the adb interface. `bcdDevice` is fixed at 0x0100
+  (it was the kernel version, 0x0703): Windows caches the 0xEE answer per VID/PID/bcdDevice
+  (`HKLM\SYSTEM\CurrentControlSet\Control\usbflags\18D14EE70703`, `osvc`), and a host
+  that saw 0x0703 without OS descriptors would never ask again.
+- `hal_pc_usb.te`: the HAL's FunctionFS monitor stats `/dev/usb-ffs/*/ep1` (`getattr` denials,
+  permissive).
+
+Verified on build 20261202.1224:
+- `dwc3-gadget` active while plugged into the PC; screen off (`input keyevent SLEEP`,
+  `stay_on_while_plugged_in` 0) for 11 min: `mWakefulness=Asleep`, 0 suspends, adb answered every
+  minute, no USB event on the host. IRQ 217 count 0 in that time (no suspend to wake from).
+- Host side of the descriptors (control requests through usbfs): string 0xEE `MSFT100` with
+  vendor code 1, extended compat ID: interface 0 (adb) `WINUSB`, extended properties
+  `DeviceInterfaceGUID` as above. The ACM interfaces have no compat ID; Windows binds
+  `usbser.sys` to them by class. Serial `R52R504WFTK` (the bootloader's), one configuration,
+  IAD class EF/02/01, `18d1:4ee7` with adb (other PIDs only when Settings picks MTP, PTP, ...).
+- `adb reboot recovery`: the host logged one `USB disconnect`, then the bring-up gadget.
+
+Not verified: Windows itself; the wakeup source's release on unplug (the cable stayed in);
+a full power-off (it would leave the tablet off until someone presses the power key). The
+earlier logpersist files had no shutdown sequence: the "errors at shutdown" were the suspend loop
+above as the host saw it. Note the screen-off cost: plugged into a host the tablet no longer
+suspends, as on stock.

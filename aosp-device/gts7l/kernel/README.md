@@ -48,6 +48,7 @@ Ours start at `0094`:
 | 0314 | msm/adreno: print the BOs last in the devcoredump, so a dump cut short still has the registers, CP state and debugbus (docs/gts7l.md §29) |
 | 0315 | msm/a6xx: a650 hang detection threshold 0xcfffff, as kgsl; 0x1fffff killed Where Winds Meet's long draws as a false GPU hang (docs/gts7l.md §29) |
 | 0320 | max77705 charger: `charge_behaviour` (auto / inhibit-charge: buck on, charger off) and a writable `constant_charge_voltage`, for the health HAL's charge policy (docs/gts7l-charge-policy.md) |
+| 0332 | dwc3 gadget: a wakeup source held from a host's bus reset until disconnect or Type-C detach, so the system does not suspend under a USB host (docs/gts7l.md §35) |
 | 0280 | ath11k: stamp beacons and probe responses with the boot time, so nl80211 reports `NL80211_BSS_LAST_SEEN_BOOTTIME` and Android rejoins an AP that restarted (docs/gts7l.md §23) |
 
 To change a patch: edit in `gts7l-kernel/` on branch `gts7l`, commit, and export with
