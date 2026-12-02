@@ -1,0 +1,80 @@
+diff --git a/packages/SystemUI/src/com/android/systemui/keyevent/domain/interactor/SysUIKeyEventHandler.kt b/packages/SystemUI/src/com/android/systemui/keyevent/domain/interactor/SysUIKeyEventHandler.kt
+index bc65ad4..7ad2b10 100644
+--- a/packages/SystemUI/src/com/android/systemui/keyevent/domain/interactor/SysUIKeyEventHandler.kt
++++ b/packages/SystemUI/src/com/android/systemui/keyevent/domain/interactor/SysUIKeyEventHandler.kt
+@@ -51,6 +51,11 @@ constructor(
+         return false
+     }
+ 
++    /** Lets the keyguard take [event] before the window's focused view does. */
++    fun interceptKeyEventBeforeViews(event: KeyEvent): Boolean {
++        return keyguardKeyEventInteractor.interceptKeyEventBeforeViews(event)
++    }
++
+     fun interceptMediaKey(event: KeyEvent): Boolean {
+         return keyguardKeyEventInteractor.interceptMediaKey(event)
+     }
+diff --git a/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardKeyEventInteractor.kt b/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardKeyEventInteractor.kt
+index 02ea158..848db0d 100644
+--- a/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardKeyEventInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/keyguard/domain/interactor/KeyguardKeyEventInteractor.kt
+@@ -51,6 +51,29 @@ constructor(
+     private val keyguardMediaKeyInteractor: KeyguardMediaKeyInteractor,
+ ) {
+ 
++    /**
++     * Runs before the shade window's views see [event]. On the lock screen, a typing or confirm
++     * key shows the primary bouncer, so a hardware keyboard user can type the password. Otherwise
++     * the focused view (after a key wake, a notification row) takes Space or Enter as a click,
++     * starts its activity and shows only the fingerprint alternate bouncer, where typed keys go
++     * nowhere, and letters do nothing at all.
++     */
++    fun interceptKeyEventBeforeViews(event: KeyEvent): Boolean {
++        if (SceneContainerFlag.isEnabled) return false
++        if (statusBarStateController.state != StatusBarState.KEYGUARD) return false
++        if (!KeyEvent.isConfirmKey(event.keyCode) && !event.isPrintingKey) return false
++        if (!isDeviceAwake() || statusBarKeyguardViewManager.primaryBouncerIsOrWillBeShowing()) {
++            return false
++        }
++        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
++            statusBarKeyguardViewManager.showPrimaryBouncer(
++                true,
++                "KeyguardKeyEventInteractor#interceptKeyEventBeforeViews",
++            )
++        }
++        return true
++    }
++
+     fun dispatchKeyEvent(event: KeyEvent): Boolean {
+         if (statusBarStateController.isDozing) {
+             when (event.keyCode) {
+diff --git a/packages/SystemUI/src/com/android/systemui/scene/ui/view/WindowRootView.kt b/packages/SystemUI/src/com/android/systemui/scene/ui/view/WindowRootView.kt
+index fe850ff..b6a1ea1 100644
+--- a/packages/SystemUI/src/com/android/systemui/scene/ui/view/WindowRootView.kt
++++ b/packages/SystemUI/src/com/android/systemui/scene/ui/view/WindowRootView.kt
+@@ -145,6 +145,10 @@ open class WindowRootView(context: Context, attrs: AttributeSet?) : FrameLayout(
+             return true
+         }
+ 
++        if (windowRootViewKeyEventHandler.interceptKeyEventBeforeViews(event)) {
++            return true
++        }
++
+         if (super.dispatchKeyEvent(event)) {
+             return true
+         }
+diff --git a/packages/SystemUI/src/com/android/systemui/scene/ui/view/WindowRootViewKeyEventHandler.kt b/packages/SystemUI/src/com/android/systemui/scene/ui/view/WindowRootViewKeyEventHandler.kt
+index 863af92..e9b0c83 100644
+--- a/packages/SystemUI/src/com/android/systemui/scene/ui/view/WindowRootViewKeyEventHandler.kt
++++ b/packages/SystemUI/src/com/android/systemui/scene/ui/view/WindowRootViewKeyEventHandler.kt
+@@ -34,6 +34,10 @@ constructor(
+         return sysUIKeyEventHandlerLazy.get().dispatchKeyEvent(event)
+     }
+ 
++    fun interceptKeyEventBeforeViews(event: KeyEvent): Boolean {
++        return sysUIKeyEventHandlerLazy.get().interceptKeyEventBeforeViews(event)
++    }
++
+     fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+         return sysUIKeyEventHandlerLazy.get().dispatchKeyEventPreIme(event)
+     }
