@@ -47,6 +47,8 @@ AMP_BUS=${GTS7L_AMP_BUS:-11}
 APNHLOS_MNT=/mnt/vendor/apnhlos/image
 
 die() { echo "gts7l-firmware: $*" >&2; exit 1; }
+# The host may have no dtc package: tools/gts7l-kernel.sh builds one with the kernel.
+command -v dtc >/dev/null || PATH=$PATH:$ROOT/gts7l-kernel/out/scripts/dtc
 for t in mcopy mdir debugfs mke2fs e2fsck dtc sha256sum; do
     command -v $t >/dev/null || die "$t not found"
 done
