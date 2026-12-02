@@ -2441,3 +2441,40 @@ a full power-off (it would leave the tablet off until someone presses the power 
 earlier logpersist files had no shutdown sequence: the "errors at shutdown" were the suspend loop
 above as the host saw it. Note the screen-off cost: plugged into a host the tablet no longer
 suspends, as on stock.
+
+## 36. The tablet always runs main, complete (2026-12-02)
+
+Problem: every session built and flashed from its own worktree, so the tablet ran whichever
+branch flashed last. Inputs outside git made it worse: the shared `aosp/` tree carried whatever
+patches sessions had applied (merged or not), and `out/gts7l` held the kernel, firmware, Mesa and
+recovery of whichever checkout built them last. Neither the image nor the tablet said what it
+was built from. Example found while writing this: `aosp/frameworks/base` carried
+`aosp17-systemui-keyguard-hard-keyboard.patch` of an unmerged branch, so the next image from any
+checkout would have shipped it.
+
+Rule (CLAUDE.md "Tablet"): test builds may be incomplete; main may not, and after every merge
+the tablet runs main's HEAD.
+
+| Piece | What it does |
+|---|---|
+| `tools/patches/aosp17-projects.tsv` | the AOSP project of each `tools/patches/aosp17-*.patch`, in apply order |
+| `tools/aosp-tree.sh [check\|apply]` | every project = HEAD + its Waydroid patch + its listed patches, compared file by file in a scratch index (~5 s). `apply` only fills in projects still at HEAD; it never reverts. Pruned `prebuilts/` (deletions only) are ok |
+| `tools/gts7l-stamp.sh` | input ids of kernel, firmware, Mesa, recovery (their scripts and sources, plus the ids they depend on); each builder writes `out/gts7l/stamps/<part>` |
+| `tools/gts7l-image.sh` | `out/gts7l/images/SOURCE`: build, `kind=main\|test`, commit, branch, and a `problem=` line per difference (uncommitted, behind main, stale part, aosp/ differs) |
+| `tools/gts7l-android-flash.sh` | appends `flashed`/`booted`/`failed` to `out/gts7l/flashed.log`; `booted` only when adb reports the written build |
+| `tools/gts7l-main-update.sh` | the main path below; `--check` for the state, `--restore` to flash the last main images |
+| `.claude/hooks/main-sync.sh` | prints `--check` at every session start |
+
+`tools/gts7l-main-update.sh`: one run at a time (`out/.gts7l-main.lock`). Takes origin/main
+(refuses unpushed local main), stops if the tablet already runs it (or an earlier main followed
+only by docs). Checks out `out/gts7l/main-src` (detached worktree, reset hard) at it, runs
+`aosp-tree.sh apply` under the build lock (waits up to 2 h, polling every 5 min, while another
+session's patch is applied), rebuilds stale parts in order kernel, firmware, Mesa, recovery
+(busybox from `GTS7L_BUSYBOX`, `out/gts7l/busybox`, or taken from the current recovery's
+ramdisk), runs `gts7l-image.sh` and requires `kind=main` at that commit, copies the images to
+`out/gts7l/images-main` (test builds overwrite `out/gts7l/images`), waits for the tablet's screen
+to go off (`--now` skips; up to 4 h), `adb reboot recovery` into the bring-up shell and
+`gts7l-android-flash.sh --yes --keep-data`.
+
+Not done yet: the first run rebuilds all four parts (no stamps exist); it has not run on the
+tablet yet.

@@ -243,5 +243,6 @@ while IFS=$'\t' read -r path size sum src driver form; do
 done < "$OUT/MANIFEST.tsv"
 (cd "$OUT/tree" && sha256sum -c --quiet ../SHA256SUMS)
 
+[[ -n ${GTS7L_FW_OUT:-} ]] || { source "$(dirname "$0")/gts7l-stamp.sh"; gts7l_stamp_write firmware; }
 echo "gts7l-firmware: $n files in $OUT/tree ($(du -sh "$OUT/tree" | cut -f1)), gts7l_fw.img $(( $(stat -c %s "$OUT/gts7l_fw.img") >> 20 )) MiB"
 cut -f5 "$OUT/MANIFEST.tsv" | grep -v '^#\|^driver$' | sed 's/ (.*//' | sort | uniq -c

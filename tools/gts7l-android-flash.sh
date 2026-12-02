@@ -26,6 +26,9 @@
 #                    recovery` writes "boot-recovery" there, ABL honours it and the bring-up
 #                    shell does not clear it, so the reboot below would land in recovery again
 # Then `reboot -f` (not sysrq: the kernel's reboot notifiers write the normal reboot reason).
+# Every write is logged to out/gts7l/flashed.log of the main checkout (tab-separated: time, event
+# flashed|booted|failed, build, kind, commit, branch; kind and commit from the images' SOURCE);
+# "booted" once adb reports that build running. tools/gts7l-main-update.sh --check reads it.
 # Never written: efs, sec_efs, persist, modem*, apnhlos, dsp, firmware and bootloader
 # partitions, vbmeta (ours since S5; only read and checked).
 set -euo pipefail
@@ -130,6 +133,14 @@ for f in boot recovery; do
 done
 [[ $(od -An -tx4 -N4 "$DIR/super.img" | tr -d ' ') == ed26ff3a ]] || die "super.img is not sparse"
 BUILD=$(cat "$DIR/BUILD" 2>/dev/null || echo unknown)
+src() { sed -n "s/^$1=//p" "$DIR/SOURCE" 2>/dev/null | head -1; }
+LEDGER=$ROOT/out/gts7l/flashed.log
+ledger() {
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date '+%F %T')" "$1" "$BUILD" "$(src kind)" \
+        "$(src commit)" "$(src branch)" >> "$LEDGER"
+}
+[[ -f $DIR/SOURCE ]] || log "WARNING: $DIR/SOURCE missing: logged as an unknown build"
+[[ $(src kind) == main ]] || log "test build: $(src branch) $(src commit | cut -c1-9); $(sed -n 's/^problem=//p' "$DIR/SOURCE" 2>/dev/null | paste -sd ';')"
 
 # --- Tablet side: the bring-up shell and the partition table.
 ping -c1 -W2 "$IP" >/dev/null 2>&1 || die "no answer on $IP: is the tablet in the bring-up shell (gts7l-bringup connection up)?"
@@ -250,6 +261,7 @@ zero param 1
 zero misc 32
 
 log "build $BUILD written"
+ledger flashed
 [[ -n $REBOOT ]] || exit 0
 tsh 'sync; reboot -f' 4 >/dev/null 2>&1 || true
 for _ in $(seq 30); do ping -c1 -W1 "$IP" >/dev/null 2>&1 || break; done
@@ -258,12 +270,16 @@ log "rebooting into Android$first. Waiting up to 10 min for adb"
 for (( i = 0; i < 600; i += 5 )); do
     if lsusb -d 18d1:4ee7 >/dev/null 2>&1; then
         log "Android's gadget is up (18d1:4ee7): adb devices: $(adb devices | sed -n '2,$p' | tr '\n' ' ')"
-        exit 0
+        running=$(timeout 300 adb -d wait-for-device shell getprop ro.build.version.incremental 2>/dev/null | tr -d '\r')
+        if [[ $running == "$BUILD" ]]; then
+            ledger booted; log "booted: build $BUILD runs ($(src kind) $(src commit | cut -c1-9))"; exit 0
+        fi
+        ledger failed; die "adb reports build '$running', not $BUILD"
     fi
     if lsusb -d 1d6b:0104 >/dev/null 2>&1 && ping -c1 -W1 "$IP" >/dev/null 2>&1; then
         log "the bring-up shell is back on $IP: Android failed and init rebooted into recovery;"
         log "previous boot's logs: telnet $IP, ls /sys/fs/pstore (console-ramoops-0, pmsg-ramoops-0)"
-        exit 1
+        ledger failed; exit 1
     fi
     sleep 5
 done
