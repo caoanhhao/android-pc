@@ -31,6 +31,7 @@ set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 MAIN=$(dirname "$(cd "$REPO" && realpath "$(git rev-parse --git-common-dir)")")
+source "$REPO/tools/gts7l-stamp.sh"
 NDK=${ANDROID_NDK:-/opt/android-ndk}
 API=${GTS7L_MESA_API:-37}
 MESA_SRC=${GTS7L_MESA_SRC:-$MAIN/aosp/external/mesa3d}
@@ -209,6 +210,7 @@ do_install() {
     done
     rm -rf "$PREBUILT"; mv "$PREBUILT.tmp" "$PREBUILT"
     log "install: $PREBUILT"; ls -l "$PREBUILT"
+    [[ -n ${GTS7L_MESA_OUT:-} ]] || gts7l_stamp_write mesa
 }
 
 steps=("$@"); ((${#steps[@]})) || steps=(all)

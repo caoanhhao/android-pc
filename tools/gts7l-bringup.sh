@@ -52,4 +52,7 @@ mkbootimg --header_version 1 --pagesize 2048 --base 0x10000000 --kernel_offset 0
 # Boot partition size (BoardConfig.mk BOARD_BOOTIMAGE_PARTITION_SIZE).
 (( $(stat -c %s "$OUT/boot.img") <= 71303168 )) || { echo "gts7l-bringup: boot.img larger than the boot partition" >&2; exit 1; }
 (cd "$OUT" && sha256sum boot.img > boot.img.sha256)
+# out/gts7l/recovery/boot.img (with --firmware) is the recovery.img of tools/gts7l-image.sh.
+[[ -n $FIRMWARE && $(realpath -m "$OUT") == $(realpath -m "$K/recovery") ]] &&
+    { source "$WT/tools/gts7l-stamp.sh"; gts7l_stamp_write recovery; }
 ls -la "$OUT/boot.img"; cat "$OUT/boot.img.sha256"

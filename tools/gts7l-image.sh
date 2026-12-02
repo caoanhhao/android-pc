@@ -26,6 +26,10 @@
 #                only these partitions: userdata, efs and the firmware partitions stay as they are.
 #   SHA256SUMS, CHECK.txt   checksums; what the checks at the end found (boot ramdisk, command
 #                lines, DTB, super's partitions)
+#   SOURCE       what the build is made of: kind=main (a clean checkout at main's HEAD, kernel,
+#                firmware, Mesa and recovery built from it, aosp/ matching its patch set) or
+#                kind=test with a problem= line for each difference (docs/gts7l.md §36).
+#                tools/gts7l-android-flash.sh logs it to out/gts7l/flashed.log.
 # tools/gts7l-android-flash.sh writes them from the bring-up shell over the USB network.
 set -euo pipefail
 WT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -42,6 +46,31 @@ RAMDISK=$ROOT/aosp/out/soong/.intermediates/build/soong/fsgen/aosp_gts7l_generat
 for f in Image.gz sm8250-samsung-gts7l.dtb; do
     [[ -f $K/$f ]] || { echo "gts7l-image: $K/$f missing, run tools/gts7l-kernel.sh first" >&2; exit 1; }
 done
+
+# Provenance, taken before the build reads the sources (written to $OUT/SOURCE at the end).
+source "$WT/tools/gts7l-stamp.sh"
+src_commit=$(git -C "$WT" rev-parse HEAD)
+src_branch=$(git -C "$WT" symbolic-ref -q --short HEAD || echo detached)
+src_dirty=0; [[ -n $(git -C "$WT" status --porcelain --untracked-files=no) ]] && src_dirty=1
+# main: the local branch, or origin/main when that is newer (not pulled yet).
+main_commit=$(git -C "$WT" rev-parse -q --verify refs/heads/main || echo none)
+o=$(git -C "$WT" rev-parse -q --verify refs/remotes/origin/main || true)
+[[ -n $o ]] && git -C "$WT" merge-base --is-ancestor "$main_commit" "$o" 2>/dev/null && main_commit=$o
+problems=()
+(( src_dirty )) && problems+=("uncommitted changes")
+behind=$(git -C "$WT" rev-list --count "HEAD..$main_commit" 2>/dev/null || echo "?")
+[[ $behind == 0 ]] || problems+=("$behind commits of main missing")
+parts=(kernel mesa)
+[[ ${GTS7L_FIRMWARE:-1} == 0 ]] && problems+=("no gts7l_fw (GTS7L_FIRMWARE=0)") || parts+=(firmware)
+[[ -n ${GTS7L_RECOVERY:-} ]] && problems+=("recovery from $GTS7L_RECOVERY") || parts+=(recovery)
+for part in "${parts[@]}"; do
+    [[ $(gts7l_stamp "$part") == "$(gts7l_inputs "$part")" ]] || problems+=("$part not built from this checkout")
+done
+tree=$("$WT/tools/aosp-tree.sh" check 2>&1) ||
+    problems+=("aosp/ differs: $(grep -v '^aosp-tree:' <<<"$tree" | sed 's/  */ /g' | paste -sd ';')")
+kind=test
+[[ $src_commit == "$main_commit" && ${#problems[@]} == 0 ]] && kind=main
+for p in "${problems[@]}"; do echo "gts7l-image: test build: $p" >&2; done
 
 if [[ ${1:-} != pack ]]; then
     # boot.img gives the generic ramdisk; the flashable boot.img is packed below.
@@ -211,5 +240,10 @@ md5sum -t "$tar" | sed "s|$OUT/||" >> "$tar"
 mv "$tar" "$tar.md5"
 (cd "$OUT" && sha256sum "${images[@]/%/.img}" "${tar##*/}.md5" > SHA256SUMS)
 echo "$build" > "$OUT/BUILD"
+{
+    echo "build=$build"; echo "kind=$kind"; echo "commit=$src_commit"; echo "branch=$src_branch"
+    echo "dirty=$src_dirty"; echo "main=$main_commit"
+    for p in "${problems[@]}"; do echo "problem=$p"; done
+} > "$OUT/SOURCE"
 ls -la "$OUT"
-echo "gts7l-image: build $build"
+echo "gts7l-image: build $build, kind=$kind ($src_branch ${src_commit:0:9})"

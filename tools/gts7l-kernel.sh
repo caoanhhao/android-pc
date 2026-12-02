@@ -22,6 +22,7 @@
 set -euo pipefail
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
+source "$REPO/tools/gts7l-stamp.sh"
 MAIN=$(dirname "$(cd "$REPO" && realpath "$(git rev-parse --git-common-dir)")")
 KDIR=${GTS7L_KERNEL_DIR:-$MAIN/gts7l-kernel}
 OUT=${GTS7L_OUT:-$MAIN/out/gts7l}
@@ -126,6 +127,8 @@ do_install() {
     cp "$KOUT/.config" "$OUT/config"
     kmake -s kernelrelease > "$OUT/kernelrelease"
     log "install: $(cat "$OUT/kernelrelease"), Image.gz-dtb $(stat -c %s "$OUT/Image.gz-dtb") bytes, $(wc -l < "$OUT/modules/modules.load") modules"
+    # Only the default output is what tools/gts7l-image.sh packs.
+    [[ -n ${GTS7L_OUT:-} ]] || gts7l_stamp_write kernel
 }
 
 LLVM=$(pick_llvm)
