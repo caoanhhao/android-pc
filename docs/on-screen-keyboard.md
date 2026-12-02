@@ -7,7 +7,8 @@ and a long press on the field offers an extra item that opens it for that field.
 Patches:
 
 - [tools/patches/aosp17-ime-show-with-hard-keyboard.patch](../tools/patches/aosp17-ime-show-with-hard-keyboard.patch)
-  (`frameworks/base`): `InputMethodService`, `Editor`, `TextView`, `DisplayContent`.
+  (`frameworks/base`): `InputMethodService`, `Editor`, `TextView`, `ActionModeController`,
+  `DisplayContent`, `InputManagerService`, `InputManagerCallback`.
 - [tools/patches/aosp17-latinime-show-with-hard-keyboard.patch](../tools/patches/aosp17-latinime-show-with-hard-keyboard.patch)
   (`packages/inputmethods/LatinIME`): `LatinIME`, `KeyboardSwitcher`.
 
@@ -121,6 +122,19 @@ long press / right click on an EditText
   resources that platform apps (Settings, SystemUI, PcSystemUI) inline as constants, which
   breaks every APK built against the old `framework-res` (the overlay-style testing below, and
   any prebuilt platform app).
+- **`ActionModeController` (fields that are not `TextView`s).** Chromium (Brave, Chrome,
+  WebView) draws web page fields itself and starts its own floating text menu with
+  `View.startActionMode(callback, TYPE_FLOATING)` on its container view. Every such request
+  goes through `DecorView` to `ActionModeController.startActionMode`, which wraps the app's
+  callback (`ActionModeCallback2Wrapper`). For a floating mode whose originating view is not a
+  `TextView`, the wrapper adds the same item after the app's `onCreateActionMode` and
+  `onPrepareActionMode` (Chromium rebuilds its menu there), when the view has focus, says it
+  is a text editor (`onCheckIsTextEditor()`, true in Chromium while a web field is focused)
+  and the configuration has a hardware keyboard. The wrapper handles the click itself (the app
+  never sees the item): the private command and `showSoftInput` on the originating view,
+  which is the view that serves Chromium's input connection, then it closes the menu. Apps
+  whose fields use a primary (action bar) mode or no `ActionMode` at all (Compose's own
+  toolbar, games) still get nothing.
 - **LatinIME.** `KeyboardSwitcher.isImeSuppressedByHardwareKeyboard` no longer hides the
   keyboard frame when `InputMethodService.onEvaluateInputViewShown()` (the base class's answer,
   through the new public `LatinIME.isSoftKeyboardWantedWithHardwareKeyboard()`) says the user
@@ -135,6 +149,7 @@ long press / right click on an EditText
 | Route | Works in | Against |
 |---|---|---|
 | **Item in TextView/Editor's text menus (chosen)** | every app whose fields are `EditText`/`TextView` (Settings, Contacts, Messages, most Java/Kotlin View apps, `AppCompatEditText`, Material `TextInputEditText`), the long press and the right click | not Chromium/WebView, not Compose, not games with their own fields |
+| **Item in any floating ActionMode of a focused text editor (chosen, with the above)** | Chromium/WebView web fields (Brave, Chrome, in-app browsers) | only where the app opens a floating text menu: Chromium opens none on a long press in an empty field with nothing to paste |
 | `ACTION_PROCESS_TEXT` activity ("Show on-screen keyboard" as a text-processing app) | TextView, Chromium/WebView, Compose 1.8+ (all list process-text activities) | offered only with a selection, not on the empty-field long press; starting an activity takes the focus from the field, so the field's input session ends before the keyboard could be shown for it |
 | PcSystemUI/HyprTouch long press on an editable view | any app | the shell sees touches (input monitor) but not views: it would need an accessibility service bound all the time (apps change behaviour when one is on) to know that the long press hit an editable node, plus a popup that must not take focus |
 | IME switcher (nav bar button / `showInputMethodPicker`) | any app | not a long press; PcSystemUI has no navigation bar, and the picker's "Use on-screen keyboard" switch is the global setting |
@@ -158,9 +173,9 @@ gts7l, build `eng.caoanh.20261202.2242` (main e0df69a), checked by the user on 2
 - Book Cover attached: a tap leaves the keyboard hidden; a long press on a field, empty or
   not, offers "Show on-screen keyboard", which opens LatinIME with its keys.
 
-- Brave: the item is offered too. Brave's address bar (`UrlBar`) is an Android `EditText`, so
-  it gets the TextView menu; fields inside web pages are Chromium's own views with their own
-  floating menu (see "Routes considered") and were not checked separately.
+- Brave: the item is offered in the address bar (`UrlBar` is an Android `EditText`), not in
+  web page fields (Chromium's own floating menu). Hence the `ActionModeController` part, not
+  yet checked on the tablet.
 
 Not covered: Compose fields. Not run yet on Waydroid (the "no keyboard" case there needs
 `wayland_keyboard` disabled with `service call input 5 i32 <device id>`).

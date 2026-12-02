@@ -101,130 +101,6 @@ index f0a4412ef..132be058f 100644
      private void requestShowSelf(@InputMethodManager.ShowFlags int flags,
              @SoftInputShowHideReason int reason) {
          final var statsToken = createStatsToken(true /* show */, reason,
-diff --git a/core/java/android/widget/Editor.java b/core/java/android/widget/Editor.java
-index c34a1af37..d3ed385b7 100644
---- a/core/java/android/widget/Editor.java
-+++ b/core/java/android/widget/Editor.java
-@@ -160,6 +160,7 @@ import java.util.Collections;
- import java.util.Comparator;
- import java.util.HashMap;
- import java.util.List;
-+import java.util.Locale;
- import java.util.Map;
- import java.util.Objects;
- 
-@@ -198,6 +199,8 @@ public class Editor {
-     private static final int ACTION_MODE_MENU_ITEM_ORDER_REPLACE = 9;
-     private static final int ACTION_MODE_MENU_ITEM_ORDER_AUTOFILL = 10;
-     private static final int ACTION_MODE_MENU_ITEM_ORDER_PASTE_AS_PLAIN_TEXT = 11;
-+    // android-pc: after the text actions, before the assist and PROCESS_TEXT items.
-+    private static final int ACTION_MODE_MENU_ITEM_ORDER_PC_SHOW_SOFT_INPUT = 12;
-     private static final int ACTION_MODE_MENU_ITEM_ORDER_SECONDARY_ASSIST_ACTIONS_START = 50;
-     private static final int ACTION_MODE_MENU_ITEM_ORDER_PROCESS_TEXT_INTENT_ACTIONS_START = 100;
- 
-@@ -3404,9 +3407,59 @@ public class Editor {
-                             && (selected == null || selected.isEmpty()))
-                     .setOnMenuItemClickListener(mOnContextMenuItemClickListener);
-         }
-+        if (shouldOfferSoftInputWithHardKeyboard()) {
-+            menu.add(CONTEXT_MENU_GROUP_MISC, TextView.ID_PC_SHOW_SOFT_INPUT,
-+                            menuItemOrderAutofill + 1, pcShowSoftInputTitle(mTextView.getContext()))
-+                    .setOnMenuItemClickListener(mOnContextMenuItemClickListener);
-+        }
-         a.recycle();
-     }
- 
-+    /**
-+     * android-pc: with a hardware keyboard attached the IME keeps its soft input area hidden
-+     * (InputMethodService#onEvaluateInputViewShown). The text menus (the floating toolbar of a
-+     * long press and the right-click context menu) then offer to show it for this editor.
-+     */
-+    boolean shouldOfferSoftInputWithHardKeyboard() {
-+        if (!mTextView.isTextEditable() || !mShowSoftInputOnFocus) {
-+            return false;
-+        }
-+        // Not keyed on the IME inset: with a hardware keyboard LatinIME still shows its window
-+        // (keys gone, maybe a suggestion strip), so the inset is visible without any keys.
-+        final Configuration config = mTextView.getResources().getConfiguration();
-+        return config.keyboard != Configuration.KEYBOARD_NOKEYS
-+                && config.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES;
-+    }
-+
-+    /**
-+     * android-pc: the menu title, English and Vietnamese. Kept in code: a new framework-res
-+     * string would renumber the private resources that platform apps have inlined.
-+     */
-+    static String pcShowSoftInputTitle(Context context) {
-+        final Locale locale = context.getResources().getConfiguration().getLocales().get(0);
-+        return locale != null && "vi".equals(locale.getLanguage())
-+                ? "Hi\u1ec7n b\u00e0n ph\u00edm \u1ea3o" : "Show on-screen keyboard";
-+    }
-+
-+    /**
-+     * android-pc: shows the soft input area for this editor although a hardware keyboard is
-+     * attached. The IME (InputMethodService) handles the private command, remembers the
-+     * request until the input finishes and shows itself.
-+     */
-+    void showSoftInputWithHardKeyboard() {
-+        final InputMethodManager imm = getInputMethodManager();
-+        if (imm == null) {
-+            return;
-+        }
-+        if (!mTextView.isFocused()) {
-+            mTextView.requestFocus();
-+        }
-+        imm.sendAppPrivateCommand(mTextView,
-+                android.inputmethodservice.InputMethodService.ACTION_PC_SHOW_WITH_HARD_KEYBOARD,
-+                null);
-+        imm.showSoftInput(mTextView, 0);
-+    }
-+
-     /**
-      * Adjust icon spacing to align the texts.
-      * @hide
-@@ -4820,6 +4873,12 @@ public class Editor {
- 
-             updateSelectAllItem(menu);
-             updateReplaceItem(menu);
-+            if (shouldOfferSoftInputWithHardKeyboard()) {
-+                menu.add(Menu.NONE, TextView.ID_PC_SHOW_SOFT_INPUT,
-+                        ACTION_MODE_MENU_ITEM_ORDER_PC_SHOW_SOFT_INPUT,
-+                        pcShowSoftInputTitle(mTextView.getContext()))
-+                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
-+            }
-             mHelper.updateAssistMenuItems(menu, null);
-         }
- 
-diff --git a/core/java/android/widget/TextView.java b/core/java/android/widget/TextView.java
-index c89d3fcaf..c9e0130f0 100644
---- a/core/java/android/widget/TextView.java
-+++ b/core/java/android/widget/TextView.java
-@@ -15334,6 +15334,12 @@ public class TextView extends View implements ViewTreeObserver.OnPreDrawListener
-     static final int ID_REPLACE = android.R.id.replaceText;
-     static final int ID_ASSIST = android.R.id.textAssist;
-     static final int ID_AUTOFILL = android.R.id.autofill;
-+    /**
-+     * android-pc: "Show on-screen keyboard". Not a resource id: a new framework resource would
-+     * renumber the private ones that platform apps have inlined. Menus only need it unique
-+     * among their own items.
-+     */
-+    static final int ID_PC_SHOW_SOFT_INPUT = 0x7f5c0001;
- 
-     /**
-      * Called when a context menu option for the text view is selected.  Currently
-@@ -15417,6 +15423,12 @@ public class TextView extends View implements ViewTreeObserver.OnPreDrawListener
-             requestAutofill();
-             stopTextActionMode();
-             return true;
-+        } else if (id == ID_PC_SHOW_SOFT_INPUT) {
-+            if (mEditor != null) {
-+                mEditor.showSoftInputWithHardKeyboard();
-+            }
-+            stopTextActionMode();
-+            return true;
-         }
-         return false;
-     }
 diff --git a/services/core/java/com/android/server/input/InputManagerService.java b/services/core/java/com/android/server/input/InputManagerService.java
 index fae546b85..2f2a955ef 100644
 --- a/services/core/java/com/android/server/input/InputManagerService.java
@@ -309,3 +185,248 @@ index f8ef77de9..f9a68b3f5 100644
      /** Returns {@code true} if the change of input devices may affect display configuration. */
      private boolean updateLastInputConfigurationSources() {
          final InputDevice[] devices = mService.mInputManager.getInputDevices();
+diff --git a/core/java/android/widget/Editor.java b/core/java/android/widget/Editor.java
+index c34a1af37..dde25c2df 100644
+--- a/core/java/android/widget/Editor.java
++++ b/core/java/android/widget/Editor.java
+@@ -160,6 +160,7 @@ import java.util.Collections;
+ import java.util.Comparator;
+ import java.util.HashMap;
+ import java.util.List;
++import java.util.Locale;
+ import java.util.Map;
+ import java.util.Objects;
+ 
+@@ -198,6 +199,8 @@ public class Editor {
+     private static final int ACTION_MODE_MENU_ITEM_ORDER_REPLACE = 9;
+     private static final int ACTION_MODE_MENU_ITEM_ORDER_AUTOFILL = 10;
+     private static final int ACTION_MODE_MENU_ITEM_ORDER_PASTE_AS_PLAIN_TEXT = 11;
++    // android-pc: after the text actions, before the assist and PROCESS_TEXT items.
++    private static final int ACTION_MODE_MENU_ITEM_ORDER_PC_SHOW_SOFT_INPUT = 12;
+     private static final int ACTION_MODE_MENU_ITEM_ORDER_SECONDARY_ASSIST_ACTIONS_START = 50;
+     private static final int ACTION_MODE_MENU_ITEM_ORDER_PROCESS_TEXT_INTENT_ACTIONS_START = 100;
+ 
+@@ -3404,9 +3407,60 @@ public class Editor {
+                             && (selected == null || selected.isEmpty()))
+                     .setOnMenuItemClickListener(mOnContextMenuItemClickListener);
+         }
++        if (shouldOfferSoftInputWithHardKeyboard()) {
++            menu.add(CONTEXT_MENU_GROUP_MISC, TextView.ID_PC_SHOW_SOFT_INPUT,
++                            menuItemOrderAutofill + 1, pcShowSoftInputTitle(mTextView.getContext()))
++                    .setOnMenuItemClickListener(mOnContextMenuItemClickListener);
++        }
+         a.recycle();
+     }
+ 
++    /**
++     * android-pc: with a hardware keyboard attached the IME keeps its soft input area hidden
++     * (InputMethodService#onEvaluateInputViewShown). The text menus (the floating toolbar of a
++     * long press and the right-click context menu) then offer to show it for this editor.
++     */
++    boolean shouldOfferSoftInputWithHardKeyboard() {
++        if (!mTextView.isTextEditable() || !mShowSoftInputOnFocus) {
++            return false;
++        }
++        // Not keyed on the IME inset: with a hardware keyboard LatinIME still shows its window
++        // (keys gone, maybe a suggestion strip), so the inset is visible without any keys.
++        final Configuration config = mTextView.getResources().getConfiguration();
++        return config.keyboard != Configuration.KEYBOARD_NOKEYS
++                && config.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES;
++    }
++
++    /**
++     * android-pc: the menu title, English and Vietnamese. Kept in code: a new framework-res
++     * string would renumber the private resources that platform apps have inlined.
++     * @hide
++     */
++    public static String pcShowSoftInputTitle(Context context) {
++        final Locale locale = context.getResources().getConfiguration().getLocales().get(0);
++        return locale != null && "vi".equals(locale.getLanguage())
++                ? "Hi\u1ec7n b\u00e0n ph\u00edm \u1ea3o" : "Show on-screen keyboard";
++    }
++
++    /**
++     * android-pc: shows the soft input area for this editor although a hardware keyboard is
++     * attached. The IME (InputMethodService) handles the private command, remembers the
++     * request until the input finishes and shows itself.
++     */
++    void showSoftInputWithHardKeyboard() {
++        final InputMethodManager imm = getInputMethodManager();
++        if (imm == null) {
++            return;
++        }
++        if (!mTextView.isFocused()) {
++            mTextView.requestFocus();
++        }
++        imm.sendAppPrivateCommand(mTextView,
++                android.inputmethodservice.InputMethodService.ACTION_PC_SHOW_WITH_HARD_KEYBOARD,
++                null);
++        imm.showSoftInput(mTextView, 0);
++    }
++
+     /**
+      * Adjust icon spacing to align the texts.
+      * @hide
+@@ -4820,6 +4874,12 @@ public class Editor {
+ 
+             updateSelectAllItem(menu);
+             updateReplaceItem(menu);
++            if (shouldOfferSoftInputWithHardKeyboard()) {
++                menu.add(Menu.NONE, TextView.ID_PC_SHOW_SOFT_INPUT,
++                        ACTION_MODE_MENU_ITEM_ORDER_PC_SHOW_SOFT_INPUT,
++                        pcShowSoftInputTitle(mTextView.getContext()))
++                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
++            }
+             mHelper.updateAssistMenuItems(menu, null);
+         }
+ 
+diff --git a/core/java/android/widget/TextView.java b/core/java/android/widget/TextView.java
+index c89d3fcaf..7201952dd 100644
+--- a/core/java/android/widget/TextView.java
++++ b/core/java/android/widget/TextView.java
+@@ -15334,6 +15334,14 @@ public class TextView extends View implements ViewTreeObserver.OnPreDrawListener
+     static final int ID_REPLACE = android.R.id.replaceText;
+     static final int ID_ASSIST = android.R.id.textAssist;
+     static final int ID_AUTOFILL = android.R.id.autofill;
++    /**
++     * android-pc: "Show on-screen keyboard". Not a resource id: a new framework resource would
++     * renumber the private ones that platform apps have inlined. Menus only need it unique
++     * among their own items. Also used by ActionModeController for editors that are not
++     * TextViews (Chromium, WebView).
++     * @hide
++     */
++    public static final int ID_PC_SHOW_SOFT_INPUT = 0x7f5c0001;
+ 
+     /**
+      * Called when a context menu option for the text view is selected.  Currently
+@@ -15417,6 +15425,12 @@ public class TextView extends View implements ViewTreeObserver.OnPreDrawListener
+             requestAutofill();
+             stopTextActionMode();
+             return true;
++        } else if (id == ID_PC_SHOW_SOFT_INPUT) {
++            if (mEditor != null) {
++                mEditor.showSoftInputWithHardKeyboard();
++            }
++            stopTextActionMode();
++            return true;
+         }
+         return false;
+     }
+diff --git a/core/java/com/android/internal/policy/ActionModeController.java b/core/java/com/android/internal/policy/ActionModeController.java
+index 320d82bf9..bec2e20a2 100644
+--- a/core/java/com/android/internal/policy/ActionModeController.java
++++ b/core/java/com/android/internal/policy/ActionModeController.java
+@@ -28,6 +28,7 @@ import android.animation.ObjectAnimator;
+ import android.annotation.IdRes;
+ import android.annotation.Nullable;
+ import android.content.Context;
++import android.content.res.Configuration;
+ import android.content.res.Resources;
+ import android.graphics.Insets;
+ import android.graphics.Rect;
+@@ -49,7 +50,10 @@ import android.view.Window;
+ import android.view.WindowInsets;
+ import android.view.WindowManager;
+ import android.view.accessibility.AccessibilityEvent;
++import android.view.inputmethod.InputMethodManager;
++import android.widget.Editor;
+ import android.widget.PopupWindow;
++import android.widget.TextView;
+ 
+ import com.android.internal.R;
+ import com.android.internal.view.FloatingActionMode;
+@@ -134,7 +138,8 @@ public class ActionModeController {
+     }
+ 
+     public ActionMode startActionMode(View originatingView, Callback callback, int type) {
+-        ActionMode.Callback2 wrappedCallback = new ActionModeCallback2Wrapper(callback);
++        ActionMode.Callback2 wrappedCallback =
++                new ActionModeCallback2Wrapper(callback, originatingView, type);
+         ActionMode mode = null;
+ 
+         final var windowCallback = getWindowCallback();
+@@ -468,29 +473,81 @@ public class ActionModeController {
+         }
+     }
+ 
++    // android-pc: after the app's own items (Chromium's text items use small orders).
++    private static final int PC_SHOW_SOFT_INPUT_ORDER = 1000;
++
+     /**
+      * Clears out internal references when the action mode is destroyed.
+      */
+     private class ActionModeCallback2Wrapper extends ActionMode.Callback2 {
+         private final Callback mWrapped;
++        // android-pc: the floating text menu of an editor that is not a TextView (Chromium,
++        // WebView) gets "Show on-screen keyboard" here; TextView adds its own (Editor).
++        @Nullable
++        private final View mPcEditorView;
++        private boolean mPcItemAdded;
+ 
+-        public ActionModeCallback2Wrapper(Callback wrapped) {
++        public ActionModeCallback2Wrapper(Callback wrapped, View originatingView, int type) {
+             mWrapped = wrapped;
++            mPcEditorView = type == ActionMode.TYPE_FLOATING && originatingView != null
++                    && !(originatingView instanceof TextView) ? originatingView : null;
+         }
+ 
+         public boolean onCreateActionMode(ActionMode mode, Menu menu) {
+-            return mWrapped.onCreateActionMode(mode, menu);
++            final boolean created = mWrapped.onCreateActionMode(mode, menu);
++            if (created) {
++                pcUpdateShowSoftInputItem(menu);
++            }
++            return created;
+         }
+ 
+         public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
+             mContainerView.requestFitSystemWindows();
+-            return mWrapped.onPrepareActionMode(mode, menu);
++            final boolean prepared = mWrapped.onPrepareActionMode(mode, menu);
++            return pcUpdateShowSoftInputItem(menu) || prepared;
+         }
+ 
+         public boolean onActionItemClicked(ActionMode mode, MenuItem item) {
++            if (mPcItemAdded && item.getItemId() == TextView.ID_PC_SHOW_SOFT_INPUT) {
++                pcShowSoftInput();
++                mode.finish();
++                return true;
++            }
+             return mWrapped.onActionItemClicked(mode, item);
+         }
+ 
++        /** Adds the item while the editor has a hardware keyboard; true if the menu changed. */
++        private boolean pcUpdateShowSoftInputItem(Menu menu) {
++            if (mPcEditorView == null || menu.findItem(TextView.ID_PC_SHOW_SOFT_INPUT) != null
++                    || !mPcEditorView.hasFocus() || !mPcEditorView.onCheckIsTextEditor()) {
++                return false;
++            }
++            final Configuration config = mPcEditorView.getResources().getConfiguration();
++            if (config.keyboard == Configuration.KEYBOARD_NOKEYS
++                    || config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_YES) {
++                return false;
++            }
++            menu.add(Menu.NONE, TextView.ID_PC_SHOW_SOFT_INPUT, PC_SHOW_SOFT_INPUT_ORDER,
++                    Editor.pcShowSoftInputTitle(mPcEditorView.getContext()))
++                    .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
++            mPcItemAdded = true;
++            return true;
++        }
++
++        /** As Editor#showSoftInputWithHardKeyboard, for the view that serves the input. */
++        private void pcShowSoftInput() {
++            final InputMethodManager imm =
++                    mPcEditorView.getContext().getSystemService(InputMethodManager.class);
++            if (imm == null) {
++                return;
++            }
++            Log.i(TAG, "android-pc: show on-screen keyboard for " + mPcEditorView);
++            imm.sendAppPrivateCommand(mPcEditorView,
++                    android.inputmethodservice.InputMethodService
++                            .ACTION_PC_SHOW_WITH_HARD_KEYBOARD, null);
++            imm.showSoftInput(mPcEditorView, 0);
++        }
++
+         public void onDestroyActionMode(ActionMode mode) {
+             mWrapped.onDestroyActionMode(mode);
+             final boolean isMncApp = mContext.getApplicationInfo().targetSdkVersion
