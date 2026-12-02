@@ -6,7 +6,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::qsee::ioctl;
 
@@ -170,7 +170,12 @@ impl Sensor {
     /// Waits until the finger has left: no interrupt for `quiet`. A finger resting on the
     /// sensor keeps raising interrupts, and a capture started then sees a finger that is half
     /// lifted (`Enroll_Do` status 0x27, result 0x88000000, too little finger).
-    pub fn wait_lift(&self, quiet: Duration) -> io::Result<Wake> {
+    ///
+    /// Gives up after `limit`: after some captures (a non-matching or bad identify) the sensor
+    /// is left running and interrupts about every 18 ms with no finger at all, which never
+    /// stops on its own; waiting for quiet then hung the operation until it was cancelled
+    /// (minutes on the lock screen). The next capture command re-arms the sensor.
+    pub fn wait_lift(&self, quiet: Duration, limit: Duration) -> io::Result<Wake> {
         self.drain_irq_only();
         self.io(GF_IOC_ENABLE_IRQ)?;
         self.io(GF_IOC_DISABLE_SPI_CLK)?;
@@ -178,8 +183,15 @@ impl Sensor {
             libc::pollfd { fd: self.file.as_raw_fd(), events: libc::POLLIN, revents: 0 },
             libc::pollfd { fd: self.cancel.as_raw_fd(), events: libc::POLLIN, revents: 0 },
         ];
-        let ms = quiet.as_millis().min(i32::MAX as u128) as i32;
+        let deadline = Instant::now() + limit;
+        let mut interrupts = 0u32;
         let wake = loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                log::warn!("finger lift: {interrupts} interrupts in {limit:?} without a pause, going on");
+                break Wake::Timeout;
+            }
+            let ms = quiet.min(left).as_millis().min(i32::MAX as u128) as i32;
             // SAFETY: two valid pollfds.
             let n = unsafe { libc::poll(fds.as_mut_ptr(), 2, ms) };
             if n < 0 {
@@ -191,7 +203,10 @@ impl Sensor {
                 return Err(e);
             }
             if n == 0 {
-                break Wake::Timeout;
+                if ms as u128 == quiet.as_millis() {
+                    break Wake::Timeout;
+                }
+                continue;
             }
             if fds[1].revents != 0 {
                 self.clear_cancel();
@@ -199,6 +214,7 @@ impl Sensor {
             }
             let mut count = [0u8; 4];
             (&self.file).read_exact(&mut count)?;
+            interrupts += 1;
         };
         self.io(GF_IOC_DISABLE_IRQ)?;
         self.clock_on()?;

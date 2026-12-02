@@ -20,6 +20,9 @@ const MAX_IMMEDIATE: u32 = 16;
 /// How long the sensor must stay without interrupts before the finger counts as lifted.
 const LIFT_QUIET: Duration = Duration::from_millis(700);
 
+/// The longest wait for the finger to leave (see [`Sensor::wait_lift`]).
+const LIFT_LIMIT: Duration = Duration::from_millis(2000);
+
 #[derive(Debug, thiserror::Error)]
 /// Why an operation failed.
 pub enum Error {
@@ -100,7 +103,7 @@ impl Device {
 
     /// Waits for the finger to leave the sensor before the next capture.
     fn wait_lift(&self) -> Result<()> {
-        match self.sensor.wait_lift(LIFT_QUIET)? {
+        match self.sensor.wait_lift(LIFT_QUIET, LIFT_LIMIT)? {
             Wake::Cancelled => Err(Error::Cancelled),
             _ => self.check_cancel(),
         }
