@@ -1,0 +1,36 @@
+diff --git a/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java b/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
+index d398ab8..a5c8558 100644
+--- a/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
++++ b/java/src/com/android/inputmethod/keyboard/KeyboardSwitcher.java
+@@ -274,7 +274,10 @@ public final class KeyboardSwitcher implements KeyboardState.SwitchActions {
+     public boolean isImeSuppressedByHardwareKeyboard(
+             @Nonnull final SettingsValues settingsValues,
+             @Nonnull final KeyboardSwitchState toggleState) {
+-        return settingsValues.mHasHardwareKeyboard && toggleState == KeyboardSwitchState.HIDDEN;
++        // android-pc: not when the user asked for the keyboard with the hardware keyboard
++        // attached (the text menu's "Show on-screen keyboard", or the system setting).
++        return settingsValues.mHasHardwareKeyboard && toggleState == KeyboardSwitchState.HIDDEN
++                && (mLatinIME == null || !mLatinIME.isSoftKeyboardWantedWithHardwareKeyboard());
+     }
+ 
+     private void setMainKeyboardFrame(
+diff --git a/java/src/com/android/inputmethod/latin/LatinIME.java b/java/src/com/android/inputmethod/latin/LatinIME.java
+index e68b43b..7cc8bd7 100644
+--- a/java/src/com/android/inputmethod/latin/LatinIME.java
++++ b/java/src/com/android/inputmethod/latin/LatinIME.java
+@@ -1313,6 +1313,15 @@ public class LatinIME extends InputMethodService implements KeyboardActionListen
+         return super.onEvaluateInputViewShown();
+     }
+ 
++    /**
++     * android-pc: InputMethodService's own answer, without the override above: true when no
++     * hardware keyboard is attached, when Settings.Secure.SHOW_IME_WITH_HARD_KEYBOARD is on, or
++     * when the user asked for the soft keyboard of this editor from the text menu.
++     */
++    public boolean isSoftKeyboardWantedWithHardwareKeyboard() {
++        return super.onEvaluateInputViewShown();
++    }
++
+     @Override
+     public boolean onEvaluateFullscreenMode() {
+         final SettingsValues settingsValues = mSettings.getCurrent();

@@ -1,0 +1,146 @@
+# On-screen keyboard: convertible-laptop behaviour
+
+The user's request (2026-12-02): when a text field is tapped or clicked and no physical keyboard
+is connected, the on-screen keyboard (LatinIME) opens. With a physical keyboard it stays hidden,
+and a long press on the field offers an extra item that opens it for that field.
+
+Patches:
+
+- [tools/patches/aosp17-ime-show-with-hard-keyboard.patch](../tools/patches/aosp17-ime-show-with-hard-keyboard.patch)
+  (`frameworks/base`): `InputMethodService`, `Editor`, `TextView`, `DisplayContent`.
+- [tools/patches/aosp17-latinime-show-with-hard-keyboard.patch](../tools/patches/aosp17-latinime-show-with-hard-keyboard.patch)
+  (`packages/inputmethods/LatinIME`): `LatinIME`, `KeyboardSwitcher`.
+
+Apply them to the `aosp/` tree as the other patches:
+
+```bash
+git -C aosp/frameworks/base apply ../../tools/patches/aosp17-ime-show-with-hard-keyboard.patch
+git -C aosp/packages/inputmethods/LatinIME apply ../../../tools/patches/aosp17-latinime-show-with-hard-keyboard.patch
+```
+
+## Why the keyboard did not open
+
+AOSP decides in two places, both keyed on one bit of the configuration:
+
+1. `DisplayContent.computeScreenConfiguration` sets `Configuration.keyboard` to
+   `KEYBOARD_QWERTY` as soon as one input device that is not virtual (`isVirtual()`, device id
+   -1 only) has `KEYBOARD_TYPE_ALPHABETIC`. Internal or external does not matter: an internal
+   keyboard is "hidden" only through the lid switch (`PhoneWindowManager.adjustConfigurationLw`,
+   `config_lidKeyboardAccessibility`), which neither target has.
+2. `InputMethodService.onEvaluateInputViewShown()` returns false while
+   `keyboard != KEYBOARD_NOKEYS && hardKeyboardHidden != HARDKEYBOARDHIDDEN_YES`, unless
+   `Settings.Secure.SHOW_IME_WITH_HARD_KEYBOARD` is on. Every show request then fails in the
+   IME process (`onShowInputRequested`), whatever the app asked. Since AOSP 15 the show flags
+   no longer reach the IME at all (`IInputMethod.showSoftInput(statsToken)`; the IME always
+   gets `SHOW_EXPLICIT`), and `InputMethodManager.showSoftInput` ignores `SHOW_FORCED`.
+
+LatinIME adds a third check: `KeyboardSwitcher.isImeSuppressedByHardwareKeyboard` sets its
+keyboard frame to `GONE` when the configuration has a hardware keyboard and the keyboard view
+is not shown yet, which is always the case in `onStartInputView`. So even with
+`SHOW_IME_WITH_HARD_KEYBOARD` on, LatinIME's window opened without keys.
+
+Nothing else in the path is desktop-specific: `ImeVisibilityStateComputer` and
+`InputMethodManagerService` have no freeform or desktop rule, PcSystemUI and HyprTouch do not
+touch IME visibility, and `aosp17-input-mouse-as-touch.patch` makes a click reach `TextView`
+as a tap, so `TextView.onTouchEvent` calls `showSoftInput` as for a finger.
+
+What counts as a keyboard on each target:
+
+- **Waydroid (`aosp_pc_x86_64`):** EventHub opens Waydroid's FIFO
+  `/dev/input/wl_keyboard_events` as `wayland_keyboard` (classes KEYBOARD, ALPHAKEY, DPAD;
+  docs/waydroid-aosp17.md). It exists for the whole session and stands for the host's Wayland
+  seat, which on this PC always has a keyboard. So Waydroid always runs in the "physical
+  keyboard" case: the keyboard stays hidden and the menu item is offered. That is correct for a
+  desktop, not a bug.
+- **Galaxy Tab S7 LTE (`aosp_gts7l`):** the kernel's input devices are the Novatek touchscreen,
+  the S Pen digitizer, the power and volume keys (gpio-keys, not alphabetic) and
+  `gts7xl-sensord accelerometer` (uinput, axes only). The Book Cover keyboard (STM32 on the
+  pogo pins) has no driver yet (docs/gts7l.md), so without a Bluetooth keyboard the
+  configuration has `KEYBOARD_NOKEYS` and stock AOSP already shows LatinIME on a tap. A paired
+  Bluetooth keyboard (`MeetionKB1 Keyboard` through uhid, docs/gts7l.md "Keyboards and mice")
+  is alphabetic and hides it, as wanted.
+
+One case was wrong on both: a keyboard turned off through `InputManager#disableInputDevice`
+still counted, since `computeScreenConfiguration` skips only virtual devices. The patch skips
+disabled devices too, as `WindowManagerService.onInputDevicesChanged` (its "mouse or keyboard
+connected" check) already does. This is also how the
+"no keyboard" case is tested on Waydroid (below).
+
+## The "Show on-screen keyboard" item
+
+### Mechanism
+
+```
+long press / right click on an EditText
+  └─ Editor: "Show on-screen keyboard" (only with a hardware keyboard and the IME hidden)
+       └─ InputMethodManager.sendAppPrivateCommand(view, ACTION_PC_SHOW_WITH_HARD_KEYBOARD)
+            └─ IME process, InputMethodService.InputMethodSessionImpl.appPrivateCommand
+                 ├─ mPcShowWithHardKeyboard = true   (until doFinishInput)
+                 └─ requestShowSelf(0)  ─►  IMMS  ─►  showSoftInput  ─►  onEvaluateInputViewShown() == true
+       └─ InputMethodManager.showSoftInput(view, 0)
+```
+
+- **`InputMethodService` (base class of every IME).** A new hidden app private command,
+  `android.pc.inputmethod.SHOW_WITH_HARD_KEYBOARD`, is consumed by the base class before
+  `onAppPrivateCommand`. It sets a per-input flag that `onEvaluateInputViewShown()` and the
+  hard-keyboard check of `onShowInputRequested` treat like `SHOW_IME_WITH_HARD_KEYBOARD`, and
+  then the IME asks to be shown itself. The app's own `showSoftInput` and the private command
+  travel on different binders, so the show request may reach the IME first and be refused;
+  `requestShowSelf` makes the order irrelevant. The flag is cleared in `doFinishInput`: when
+  the field loses focus or another field starts input. A restart of the same field
+  (`restartInput`) keeps it, and so does hiding the keyboard with Back: the next tap on the same
+  field opens it again. Any app can send the command, but it only reaches the IME session of its
+  own focused field.
+- **`Editor` / `TextView`.** The item is added to the floating text toolbar (the long-press
+  insertion menu, with Paste and Select all, and the selection menu, after Paste as plain text)
+  and to the right-click context menu (`Editor.onCreateContextMenu`, what a mouse gets). It is
+  offered only when the view is editable, `showSoftInputOnFocus` is on, the configuration has a
+  hardware keyboard that is not hidden, and the window's IME inset is not visible. Its id is a
+  constant (`TextView.ID_PC_SHOW_SOFT_INPUT`), not a resource, and the title is English or
+  Vietnamese from the locale in code: a new `framework-res` string would renumber the private
+  resources that platform apps (Settings, SystemUI, PcSystemUI) inline as constants, which
+  breaks every APK built against the old `framework-res` (the overlay-style testing below, and
+  any prebuilt platform app).
+- **LatinIME.** `KeyboardSwitcher.isImeSuppressedByHardwareKeyboard` no longer hides the
+  keyboard frame when `InputMethodService.onEvaluateInputViewShown()` (the base class's answer,
+  through the new public `LatinIME.isSoftKeyboardWantedWithHardwareKeyboard()`) says the user
+  wants the soft keyboard. LatinIME builds against the public SDK, so it cannot call the hidden
+  `InputMethodService.isPcShowWithHardKeyboard()`; the public method covers the flag and the
+  system setting alike. Side effect, intended: `SHOW_IME_WITH_HARD_KEYBOARD` ("Use on-screen
+  keyboard" under Settings > System > Keyboard > Physical keyboard) now shows LatinIME's keys
+  too, as its description says.
+
+### Routes considered
+
+| Route | Works in | Against |
+|---|---|---|
+| **Item in TextView/Editor's text menus (chosen)** | every app whose fields are `EditText`/`TextView` (Settings, Contacts, Messages, most Java/Kotlin View apps, `AppCompatEditText`, Material `TextInputEditText`), the long press and the right click | not Chromium/WebView, not Compose, not games with their own fields |
+| `ACTION_PROCESS_TEXT` activity ("Show on-screen keyboard" as a text-processing app) | TextView, Chromium/WebView, Compose 1.8+ (all list process-text activities) | offered only with a selection, not on the empty-field long press; starting an activity takes the focus from the field, so the field's input session ends before the keyboard could be shown for it |
+| PcSystemUI/HyprTouch long press on an editable view | any app | the shell sees touches (input monitor) but not views: it would need an accessibility service bound all the time (apps change behaviour when one is on) to know that the long press hit an editable node, plus a popup that must not take focus |
+| IME switcher (nav bar button / `showInputMethodPicker`) | any app | not a long press; PcSystemUI has no navigation bar, and the picker's "Use on-screen keyboard" switch is the global setting |
+| `Settings.Secure.SHOW_IME_WITH_HARD_KEYBOARD` toggled per field | any app | a global setting flipped behind the user's back; the IME reads it asynchronously (ContentObserver), and a crash leaves it on |
+
+The chosen route is the only one that is per field, needs no new permission or always-on
+service, and keeps the IME API unchanged for IMEs other than LatinIME (Gboard and others get
+the base-class flag; whether they also hide their own keyboard frame is up to them).
+
+For fields outside `TextView` the base-class command is reusable: Chromium or a Compose app
+could send the same private command. A ROM-wide trigger that does not depend on the app's menu
+(a keybind, or a keyboard button in PcSystemUI's bar while a field is focused and the IME is
+hidden) would need an IMMS entry point to reach the focused editor's IME session from the
+system side; it is a possible follow-up.
+
+## Verification
+
+Not run yet (2026-12-02): the first build (`LatinIME`, then `system.img`, `aosp_pc_x86_64`) was
+stopped at the user's request so that `main` could be built and flashed to the gts7l right away.
+Still to check, on the gts7l image built from `main` and on Waydroid:
+
+- No hardware keyboard (gts7l without a Bluetooth keyboard; on Waydroid, `wayland_keyboard`
+  turned off as root with `service call input 5 i32 <device id>`, `disableInputDevice`; id from
+  `dumpsys input`): a tap or click on a field opens LatinIME with its keys.
+- With a hardware keyboard: a tap leaves the keyboard hidden; a long press on a field (empty
+  or not) and a right click show "Show on-screen keyboard" ("Hiện bàn phím ảo" in Vietnamese);
+  choosing it opens LatinIME with its keys; Back hides it, a new tap on the same field opens it
+  again, another field does not.
+- logcat: `InputMethodService: android-pc: show the soft input area with a hardware keyboard`.
