@@ -533,6 +533,12 @@ in 8.2 s (22 fps), so the "4K" sources may drop frames where 1440P plays smoothl
 decoder's limit is 4096x4096 (`com.android.media.swcodec` `media_codecs.xml`); 6K/8K HEVC has no
 decoder on this device at all.
 
+In Brave (same bind mount, its GPU process restarted so it reloads the codec list), a test page
+served over `adb reverse` played 8 s each: HEVC 1440x720 60 fps through `c2.android.hevc.decoder`
+(458 frames, 3 dropped), H.264 1440x720 through `c2.v4l2.avc.decoder` (451 frames, 2 dropped),
+and HEVC 4096x2048 60 fps at 40 Mbit/s (Surface mode) to its end, 180 frames, 8 dropped. No
+`deadbead` in dmesg afterwards.
+
 Still open: hardware HEVC (the firmware crash), and the driver not recovering from a firmware
 crash (any crash, also an H.264 one after a network drop, disables hardware decode until reboot).
 A browser opened before the change keeps its cached codec list until it restarts.
