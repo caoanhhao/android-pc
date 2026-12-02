@@ -22,6 +22,7 @@ aosp17-shell-back-root-interceptor.patch	frameworks/base
 aosp17-shell-decor-style.patch	frameworks/base
 aosp17-shell-floating-caption.patch	frameworks/base
 aosp17-wm-pinned-focus.patch	frameworks/base
+aosp17-systemui-keyguard-hard-keyboard.patch	frameworks/base
 aosp17-input-mouse-as-touch.patch	frameworks/native
 aosp17-input-hypr-wheel-binds.patch	frameworks/native
 aosp17-latinime-show-with-hard-keyboard.patch	packages/inputmethods/LatinIME

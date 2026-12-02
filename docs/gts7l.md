@@ -1980,6 +1980,17 @@ long enough for repeated `PM: suspend entry (s2idle)`, a touch woke the system f
 matched (score 58) and unlocked to the desktop (the driver's 1 s wakeup event alone carried
 it, the HAL's lock still failed with EPERM).
 
+Typing the password on the Book Cover keyboard (2026-12-02). On the lock screen, the shade
+window gives a key to its focused view before SystemUI's keyguard key handler
+(`WindowRootView.dispatchKeyEvent`). After a key wake the focused view is a notification row:
+Space or Enter clicked it, its activity start went through `dismissKeyguardThenExecute`, and
+with a fingerprint enrolled that shows only the side-FPS alternate bouncer, which has no
+password field, so the keys typed next went nowhere. Letters did nothing at all
+(`pressAnyKeyToAccessBouncer` is off). `tools/patches/aosp17-systemui-keyguard-hard-keyboard.patch`
+(apply with `git -C aosp/frameworks/base apply`) has `KeyguardKeyEventInteractor` take
+printing and confirm keys first while the state is KEYGUARD and the primary bouncer is not
+showing: key down opens the primary (password) bouncer, the event is consumed.
+
 ## 26. Where Winds Meet: the SIGSEGV after Resume is not a GPU crash (2026-11-28)
 
 `com.netease.yyvn` (VN build 1.16.6.65751) logs in, reaches the main menu and dies with
