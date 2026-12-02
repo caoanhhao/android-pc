@@ -158,6 +158,9 @@ gts7l, build `eng.caoanh.20261202.2242` (main e0df69a), checked by the user on 2
 - Book Cover attached: a tap leaves the keyboard hidden; a long press on a field, empty or
   not, offers "Show on-screen keyboard", which opens LatinIME with its keys.
 
-Not covered: Brave and other Chromium/WebView or Compose fields (their own floating menu, see
-"Routes considered"). Not run yet on Waydroid (the "no keyboard" case there needs
+- Brave: the item is offered too. Brave's address bar (`UrlBar`) is an Android `EditText`, so
+  it gets the TextView menu; fields inside web pages are Chromium's own views with their own
+  floating menu (see "Routes considered") and were not checked separately.
+
+Not covered: Compose fields. Not run yet on Waydroid (the "no keyboard" case there needs
 `wayland_keyboard` disabled with `service call input 5 i32 <device id>`).
