@@ -133,7 +133,8 @@ struct SockaddrHci {
     channel: u16,
 }
 
-fn hci_socket(dev: u16, channel: Channel) -> io::Result<File> {
+/// An unbound HCI socket, for the device ioctls.
+fn raw_hci_socket() -> io::Result<OwnedFd> {
     // SAFETY: plain system call without pointers.
     let fd = unsafe {
         libc::socket(libc::AF_BLUETOOTH, libc::SOCK_RAW | libc::SOCK_CLOEXEC, BTPROTO_HCI)
@@ -142,7 +143,11 @@ fn hci_socket(dev: u16, channel: Channel) -> io::Result<File> {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: `fd` was just returned by socket(2) and is owned by nothing else.
-    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+fn hci_socket(dev: u16, channel: Channel) -> io::Result<File> {
+    let fd = raw_hci_socket()?;
     let addr = SockaddrHci {
         family: libc::AF_BLUETOOTH as libc::sa_family_t,
         dev,
@@ -242,9 +247,85 @@ pub fn set_public_address(wanted: u16, address: BdAddr, timeout: Duration) -> io
     Err(io::Error::new(io::ErrorKind::TimedOut, "no answer to Set Public Address"))
 }
 
+/// `HCIDEVDOWN`, `_IOW('H', 202, int)` from <linux/net/bluetooth/hci_sock.h>.
+const HCIDEVDOWN: libc::c_ulong = 0x4004_48ca;
+/// `HCIGETDEVINFO`, `_IOR('H', 211, int)`.
+const HCIGETDEVINFO: libc::c_ulong = 0x8004_48d3;
+/// `HCI_UP` and `HCI_INIT`, bits of `hci_dev_info.flags`.
+const HCI_UP: u32 = 1 << 0;
+const HCI_INIT: u32 = 1 << 1;
+
+/// `struct hci_dev_info` from <linux/net/bluetooth/hci_sock.h>. Only `flags` is read;
+/// the rest gives the kernel room to fill in.
+#[repr(C)]
+#[derive(Default)]
+#[allow(dead_code)]
+struct HciDevInfo {
+    dev_id: u16,
+    name: [u8; 8],
+    bdaddr: [u8; 6],
+    flags: u32,
+    dev_type: u8,
+    features: [u8; 8],
+    pkt_type: u32,
+    link_policy: u32,
+    link_mode: u32,
+    acl_mtu: u16,
+    acl_pkts: u16,
+    sco_mtu: u16,
+    sco_pkts: u16,
+    stat: [u32; 10],
+}
+
+/// The `hci_dev_info.flags` of controller `index`.
+fn dev_flags(index: u16) -> io::Result<u32> {
+    let fd = raw_hci_socket()?;
+    let mut info = HciDevInfo { dev_id: index, ..HciDevInfo::default() };
+    // SAFETY: `info` is a valid, exclusive `hci_dev_info` the kernel fills in.
+    if unsafe { libc::ioctl(fd.as_raw_fd(), HCIGETDEVINFO as _, &raw mut info) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info.flags)
+}
+
+/// Powers controller `index` down if the kernel's own stack holds it up, which keeps a
+/// user channel bind failing with `EBUSY`. hci_qca brings the controller back up for
+/// itself when it recovers from a hardware error (hci_error_reset) after the stack let
+/// go of it, and nothing in Android ever powers it down again: Bluetooth stayed off
+/// until reboot. Returns whether it powered the controller down.
+fn release_from_kernel(index: u16) -> bool {
+    match dev_flags(index) {
+        Ok(flags) if flags & HCI_UP != 0 && flags & HCI_INIT == 0 => {}
+        Ok(_) => return false,
+        Err(err) => {
+            warn!("hci{index}: cannot read the device flags: {err}");
+            return false;
+        }
+    }
+    let result = raw_hci_socket().and_then(|fd| {
+        // SAFETY: plain ioctl with an integer argument.
+        if unsafe { libc::ioctl(fd.as_raw_fd(), HCIDEVDOWN as _, libc::c_int::from(index)) } < 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    });
+    match result {
+        Ok(()) => {
+            warn!("hci{index}: the kernel held it up, powered it down");
+            true
+        }
+        Err(err) => {
+            warn!("hci{index}: cannot power it down: {err}");
+            false
+        }
+    }
+}
+
 fn open_user_channel(wanted: u16, timeout: Duration) -> io::Result<File> {
     let deadline = Instant::now() + timeout;
     let index = wait_for_controller(wanted, timeout)?.index;
+    let mut tried_release = false;
     loop {
         match hci_socket(index, Channel::User) {
             Ok(socket) => {
@@ -255,6 +336,14 @@ fn open_user_channel(wanted: u16, timeout: Duration) -> io::Result<File> {
                 if matches!(err.raw_os_error(), Some(libc::EBUSY | libc::EALREADY))
                     && Instant::now() < deadline =>
             {
+                // EBUSY is also the kernel's answer while it sets the controller up
+                // (HCI_INIT), which just needs waiting.
+                if !tried_release {
+                    tried_release = true;
+                    if release_from_kernel(index) {
+                        continue;
+                    }
+                }
                 thread::sleep(BIND_RETRY);
             }
             Err(err) => return Err(err),

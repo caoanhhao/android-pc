@@ -1031,6 +1031,32 @@ Open:
 - Bluetooth audio: the audio HAL's `IModule/bluetooth` exists (§16, attempt 6), A2DP/LE audio
   untested.
 
+### Bluetooth would not turn on again (2026-12-02)
+
+"Unlocked, but Bluetooth cannot be turned on": every enable crashed the stack in
+`hci_backend_aidl.cc:43 initializationComplete`, because the HAL's user channel bind failed
+with `EBUSY` for its whole 3 s. `HCIGETDEVINFO` showed why: hci0 was `UP|RUNNING` under the
+kernel's own stack, not a user channel.
+
+How it got there (logpersist, two runs, the second reproduced with the Meetion keyboard
+connected and the tablet unplugged):
+1. Unplugged, the tablet suspends and is woken about twice a second by ath11k's PCIe PME
+   (irq 217): about 600 suspends in 14 min.
+2. `qca_suspend` fails with -110 (the controller sends no `HCI_IBS_SLEEP_IND` within 200 ms
+   while a HID device is connected).
+3. Minutes later the controller stops answering. The stack's `LE_CREATE_CONNECTION_CANCEL`
+   times out, the stack aborts and closes the user channel, and the close stalls on
+   `QCA preshutdown_cmd failed (-110)`.
+4. hci_qca recovers from the hardware error (`hci_error_reset`) by closing and reopening
+   hci0. When that runs after the user channel is gone, hci0 comes back up for the kernel,
+   and nothing ever powers it down again: Bluetooth stays off until reboot.
+
+`hals/bluetooth` now handles step 4. When the bind returns `EBUSY` and hci0 is up with
+setup finished (`HCI_UP` without `HCI_INIT`), it powers hci0 down once with `HCIDEVDOWN`
+and binds again. Tried on the wedged tablet with a static `HCIDEVDOWN` tool: Bluetooth came
+straight back on. Steps 1-3 are still open. The PME wakeups are the Wi-Fi side; the
+controller hang after the failed suspend is hci_qca's in-band sleep.
+
 ### Keyboards and mice (HID over GATT)
 
 A Logitech M196 mouse and a MeetionKB1 keyboard paired but never produced input. The kernel
