@@ -16,6 +16,35 @@ Plan: `PLAN.md` (AOSP 17 on a real x86_64 PC, Rust HALs).
 - Build the smallest targets (one module or image at a time: `m <module>`, then
   `systemimage`, `vendorimage`, ...; no full `m`); check free disk between steps.
 
+## Tablet (gts7l): it always runs main, complete
+
+Test builds may lack things; main may not. docs/gts7l.md §36.
+
+- **Test builds** (a branch, uncommitted work) may go on the tablet, always with
+  `--keep-data`. Merge `main` into the branch first, so a test build is main plus your change.
+  `tools/gts7l-image.sh` writes `kind=test` and what is missing to `out/gts7l/images/SOURCE`.
+- **Shared trees hold nothing that is not in git.** A change to `aosp/` is a patch in
+  `tools/patches/` with its line in `tools/patches/aosp17-projects.tsv`, in the same commit;
+  `tools/aosp-tree.sh` checks the tree against the checkout's patch set. Kernel, firmware, Mesa
+  and recovery come only from their `tools/gts7l-*.sh` (they stamp `out/gts7l/stamps/`).
+- **Merging into main** (anything beyond docs):
+  1. In the branch: merge `main`, build and test what changed.
+  2. Commit everything the image needs (device files, patches with their tsv line, scripts);
+     nothing may exist only in `aosp/`, `out/` or the worktree.
+  3. Merge into `main`, push.
+  4. Run `tools/gts7l-main-update.sh` (background, long). It builds main's HEAD from
+     `out/gts7l/main-src` (never a session worktree), rebuilds kernel/firmware/Mesa/recovery
+     whose sources changed, applies main's missing aosp/ patches, flashes with `--keep-data`
+     once the screen is off, and checks the boot. The merge is done only at
+     `booted: build ... (main <sha>)`; report that line or the error. If your merge broke it,
+     fix it on main now; never leave the tablet on an older main. A run that waited for
+     another stops when the tablet already has your commit.
+- **Ending a session without merging:** revert your patches in shared trees
+  (`git -C aosp/<project> apply -R ...`; main-update waits on them), and if the tablet runs your
+  test build, `tools/gts7l-main-update.sh --restore` (no build: the last main images).
+- `tools/gts7l-main-update.sh --check` (printed at session start) says whether the tablet runs
+  main. `out/gts7l/flashed.log` logs every flash.
+
 ## VMs (Cuttlefish/QEMU hang the machine)
 
 - **One VM at a time** (Cuttlefish *or* QEMU) across all sessions. If one runs, wait;

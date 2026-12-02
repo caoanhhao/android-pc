@@ -1,0 +1,32 @@
+# AOSP project of each tools/patches/aosp17-*.patch, in the order they are applied (patches on
+# the same file build on each other). tools/aosp-tree.sh applies and checks them, together with
+# tools/waydroid/aosp17-patches/<project with + for />.patch (applied first). A new patch for the
+# shared aosp/ tree gets a line here in the same commit.
+# patch	project
+aosp17-soong-gomemlimit.patch	build/soong
+aosp17-bionic-static-tls-surplus.patch	bionic
+aosp17-angle-astcenc.patch	external/angle
+aosp17-minigbm-drop-master.patch	external/minigbm
+aosp17-minigbm-nvidia.patch	external/minigbm
+aosp17-minigbm-rw-lock.patch	external/minigbm
+aosp17-v4l2-codec2-iris.patch	external/v4l2_codec2
+aosp17-audio-hardening-override-prop.patch	frameworks/base
+aosp17-boot-biometric-unlock.patch	frameworks/base
+aosp17-credman-empty-ui.patch	frameworks/base
+aosp17-ime-show-with-hard-keyboard.patch	frameworks/base
+aosp17-input-hypr-repeat-binds.patch	frameworks/base
+aosp17-lockdown-biometric.patch	frameworks/base
+aosp17-microg-signature-spoofing.patch	frameworks/base
+aosp17-play-store-user-app.patch	frameworks/base
+aosp17-shell-back-root-interceptor.patch	frameworks/base
+aosp17-shell-decor-style.patch	frameworks/base
+aosp17-shell-floating-caption.patch	frameworks/base
+aosp17-wm-pinned-focus.patch	frameworks/base
+aosp17-input-mouse-as-touch.patch	frameworks/native
+aosp17-input-hypr-wheel-binds.patch	frameworks/native
+aosp17-latinime-show-with-hard-keyboard.patch	packages/inputmethods/LatinIME
+aosp17-launcher3-recents-only.patch	packages/apps/Launcher3
+aosp17-launcher3-taskbar-npe.patch	packages/apps/Launcher3
+aosp17-settings-sfps-enroll-desktop.patch	packages/apps/Settings
+aosp17-settings-udfps-enroll-landscape.patch	packages/apps/Settings
+aosp17-vold-pc-disk-guard.patch	system/vold
