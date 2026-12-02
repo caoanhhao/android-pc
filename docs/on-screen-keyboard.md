@@ -152,15 +152,12 @@ system side; it is a possible follow-up.
 
 ## Verification
 
-Not run yet (2026-12-02): the first build (`LatinIME`, then `system.img`, `aosp_pc_x86_64`) was
-stopped at the user's request so that `main` could be built and flashed to the gts7l right away.
-Still to check, on the gts7l image built from `main` and on Waydroid:
+gts7l, build `eng.caoanh.20261202.2242` (main e0df69a), checked by the user on 2026-12-03:
 
-- No hardware keyboard (gts7l without a Bluetooth keyboard; on Waydroid, `wayland_keyboard`
-  turned off as root with `service call input 5 i32 <device id>`, `disableInputDevice`; id from
-  `dumpsys input`): a tap or click on a field opens LatinIME with its keys.
-- With a hardware keyboard: a tap leaves the keyboard hidden; a long press on a field (empty
-  or not) and a right click show "Show on-screen keyboard" ("Hiện bàn phím ảo" in Vietnamese);
-  choosing it opens LatinIME with its keys; Back hides it, a new tap on the same field opens it
-  again, another field does not.
-- logcat: `InputMethodService: android-pc: show the soft input area with a hardware keyboard`.
+- Book Cover detached: a tap on a field opens LatinIME with its keys, on the lock screen too.
+- Book Cover attached: a tap leaves the keyboard hidden; a long press on a field, empty or
+  not, offers "Show on-screen keyboard", which opens LatinIME with its keys.
+
+Not covered: Brave and other Chromium/WebView or Compose fields (their own floating menu, see
+"Routes considered"). Not run yet on Waydroid (the "no keyboard" case there needs
+`wayland_keyboard` disabled with `service call input 5 i32 <device id>`).
