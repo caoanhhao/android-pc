@@ -506,6 +506,37 @@ Still open:
 - The iris firmware holds the last decoded frame until the next input arrives (gen1 has no
   decode-order output in the driver).
 
+**Browser videos: "No playable video source found" (2026-12-02).** Some videos in Brave did not
+play on the tablet; the same ones play in a browser on the Linux PC. The page's player (Delight
+XR, `dl8-video`) offers plain progressive MP4 sources (720P, 1440P, "4K" = 4096x2048) with
+`type="video/mp4"` and shows that message when the `<video>` element fails. The streams are
+HEVC. Chromium on Android has no HEVC software decoder of its own and takes the first decoder in
+`MediaCodecList`, which was `c2.v4l2.hevc.decoder`:
+- With the CSD fix in, HEVC on iris now decodes for a few seconds, then the firmware crashes
+  (`sys error (type: 1, session id:ff, data1:1, data2:deadbead)`), at 4096x2048 and at 1440x720
+  alike: five crashes in 3 minutes, every one in an HEVC session (persistent logcat, kernel
+  buffer). The browser gets `PIPELINE_ERROR_DECODE`.
+- After the fifth crash the driver's recovery (`iris_sys_error_handler`: core deinit and init)
+  left the core unusable: runtime suspend failed every 2 s (`skip power collapse, wfi=0x1,
+  idle=0x40000000`), and every later `VIDIOC_REQBUFS` failed with `session open failed`. From then
+  on `c2.v4l2.avc.decoder` failed to start too ("Failed to create V4L2Decoder for H264"), so H.264
+  videos (and Moonlight) failed as well until a reboot.
+- On Linux the browser decodes HEVC in software (or VA-API), so the same files play.
+
+Fix: `media_codecs_c2.xml` no longer lists `c2.v4l2.hevc.decoder` (the component still exists in
+the store but nothing finds it), so HEVC goes to `c2.android.hevc.decoder`; H.264 and VP9 stay on
+iris. Checked on the tablet with the XML bind-mounted over `/vendor/etc/media_codecs_c2.xml` and
+`mediaserver` restarted: `CodecCheck list` shows no hardware HEVC decoder, and `CodecCheck decode
+clips/hevc.mp4` (no codec named) picks `c2.android.hevc.decoder`, 90/90. Software HEVC speed
+(ByteBuffer mode, `CodecCheck`): a 4096x2048 60 fps clip at 40 Mbit/s of noise decodes 180 frames
+in 8.2 s (22 fps), so the "4K" sources may drop frames where 1440P plays smoothly. The software
+decoder's limit is 4096x4096 (`com.android.media.swcodec` `media_codecs.xml`); 6K/8K HEVC has no
+decoder on this device at all.
+
+Still open: hardware HEVC (the firmware crash), and the driver not recovering from a firmware
+crash (any crash, also an H.264 one after a network drop, disables hardware decode until reboot).
+A browser opened before the change keeps its cached codec list until it restarts.
+
 Untested, for the first flash of the merged build:
 - `service list | grep IComponentStore/default`, `dumpsys android.hardware.media.c2.IComponentStore/default`
   should list the three `c2.v4l2.*` decoders, `logcat -s android.hardware.media.c2-service.gts7l`.
