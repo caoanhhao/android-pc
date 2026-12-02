@@ -2509,3 +2509,8 @@ list of `firmware-name` values in the built DTB, and without `vendor.img` main-u
 `out/gts7l/firmware` when its `MANIFEST.tsv` covers every name. A DTB that names new firmware
 needs the Odin package again (`GTS7L_STOCK_VENDOR`). After a change to `gts7l-firmware.sh` itself,
 run it by hand.
+
+Mesa needs the NDK (`/opt/android-ndk`, `ANDROID_NDK`), which is not installed on this host
+either (2026-12-02). `out/gts7l-mesa/prebuilt` (built 2026-11-23 by `77b3469`'s script; since
+then the script only gained its stamp line, and `aosp/external/mesa3d` is unmodified) was stamped
+by hand as built from main. A change to `gts7l-mesa.sh` needs the NDK again.
