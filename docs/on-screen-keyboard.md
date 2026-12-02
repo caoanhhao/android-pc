@@ -52,13 +52,28 @@ What counts as a keyboard on each target:
   seat, which on this PC always has a keyboard. So Waydroid always runs in the "physical
   keyboard" case: the keyboard stays hidden and the menu item is offered. That is correct for a
   desktop, not a bug.
-- **Galaxy Tab S7 LTE (`aosp_gts7l`):** the kernel's input devices are the Novatek touchscreen,
-  the S Pen digitizer, the power and volume keys (gpio-keys, not alphabetic) and
-  `gts7xl-sensord accelerometer` (uinput, axes only). The Book Cover keyboard (STM32 on the
-  pogo pins) has no driver yet (docs/gts7l.md), so without a Bluetooth keyboard the
-  configuration has `KEYBOARD_NOKEYS` and stock AOSP already shows LatinIME on a tap. A paired
-  Bluetooth keyboard (`MeetionKB1 Keyboard` through uhid, docs/gts7l.md "Keyboards and mice")
-  is alphabetic and hides it, as wanted.
+- **Galaxy Tab S7 LTE (`aosp_gts7l`):** checked on the tablet (build
+  `eng.caoanh.20261202.1656`, `dumpsys input`, `getevent -lp`). The kernel's
+  `samsung-stm32-pogo` driver (kernel patches 0048, 0062) registers "Samsung Book Cover
+  Keyboard", "Samsung Book Cover Touchpad" and "Samsung Book Cover Tablet Mode Switch" at probe
+  and keeps them while the cover is detached; InputReader merges the three (same sysfs parent,
+  `9-002a`) into one internal device with `KeyboardType: 2` (alphabetic). Attach and detach are
+  reported only as `SW_TABLET_MODE` (1 = detached) and the cover closing over the screen as
+  `SW_LID`. So the configuration always had a hardware keyboard and LatinIME never opened.
+  gpio-keys, the PMIC power and volume keys and the Wacom pen are `KeyboardType: 1` (not
+  alphabetic) and never counted. A paired Bluetooth keyboard (`MeetionKB1 Keyboard`, docs/gts7l.md
+  "Keyboards and mice") is external and alphabetic.
+
+The fix keys on the switch a convertible's driver already reports: while `SW_TABLET_MODE` is on,
+`DisplayContent.computeScreenConfiguration` counts only external alphabetic keyboards (USB,
+Bluetooth); internal ones (the Book Cover, a convertible laptop's built-in keyboard) are folded
+away or detached. `InputManagerService` handled `SW_TABLET_MODE` only for its tablet-mode
+listeners, and the configuration was recomputed only when the input devices changed, so the
+switch now also calls a new `WindowManagerCallbacks.notifyTabletModeChanged`, which
+`InputManagerCallback` implements by sending every display a new configuration. A device
+without the switch (Waydroid, a desktop PC) reads it as off and keeps the stock rule. A cover
+folded behind the tablet reads like an opened one (the keyboard's hall payload is the same),
+so it still counts as a keyboard.
 
 One case was wrong on both: a keyboard turned off through `InputManager#disableInputDevice`
 still counted, since `computeScreenConfiguration` skips only virtual devices. The patch skips
@@ -90,12 +105,17 @@ long press / right click on an EditText
   the field loses focus or another field starts input. A restart of the same field
   (`restartInput`) keeps it, and so does hiding the keyboard with Back: the next tap on the same
   field opens it again. Any app can send the command, but it only reaches the IME session of its
-  own focused field.
+  own focused field. When the IME window is already up without its input view (LatinIME's
+  keyless window; IMMS then counts the IME as shown and drops new show requests), the command
+  rebuilds the IME's views as for a configuration change (`resetStateForNewConfiguration`), so
+  the IME evaluates again and shows its keys.
 - **`Editor` / `TextView`.** The item is added to the floating text toolbar (the long-press
   insertion menu, with Paste and Select all, and the selection menu, after Paste as plain text)
   and to the right-click context menu (`Editor.onCreateContextMenu`, what a mouse gets). It is
   offered only when the view is editable, `showSoftInputOnFocus` is on, the configuration has a
-  hardware keyboard that is not hidden, and the window's IME inset is not visible. Its id is a
+  hardware keyboard that is not hidden. It does not look at the IME inset: with a hardware
+  keyboard LatinIME still opens its window with the keys gone, so the inset is visible with no
+  keys (the first version hid the item then, which is why it never showed on the tablet). Its id is a
   constant (`TextView.ID_PC_SHOW_SOFT_INPUT`), not a resource, and the title is English or
   Vietnamese from the locale in code: a new `framework-res` string would renumber the private
   resources that platform apps (Settings, SystemUI, PcSystemUI) inline as constants, which

@@ -1,5 +1,5 @@
 diff --git a/core/java/android/inputmethodservice/InputMethodService.java b/core/java/android/inputmethodservice/InputMethodService.java
-index f0a4412ef..81300f31d 100644
+index f0a4412ef..132be058f 100644
 --- a/core/java/android/inputmethodservice/InputMethodService.java
 +++ b/core/java/android/inputmethodservice/InputMethodService.java
 @@ -609,6 +609,24 @@ public class InputMethodService extends AbstractInputMethodService {
@@ -64,7 +64,7 @@ index f0a4412ef..81300f31d 100644
          ImeTracing.getInstance().triggerServiceDump("InputMethodService#doFinishInput", mDumper,
                  null /* icProto */);
          finishViews(true /* finishingInput */);
-@@ -3583,6 +3606,29 @@ public class InputMethodService extends AbstractInputMethodService {
+@@ -3583,6 +3606,36 @@ public class InputMethodService extends AbstractInputMethodService {
          requestShowSelf(flags, SoftInputShowHideReason.SHOW_SOFT_INPUT_FROM_IME);
      }
  
@@ -85,6 +85,13 @@ index f0a4412ef..81300f31d 100644
 +        }
 +        Log.i(TAG, "android-pc: show the soft input area with a hardware keyboard");
 +        mPcShowWithHardKeyboard = true;
++        if (mDecorViewVisible && mShowInputRequested) {
++            // The window is already up without its input view (LatinIME keeps it open with
++            // the keys gone, IMMS counts the IME as shown and drops new show requests): build
++            // the views again, as for a configuration change, so the IME re-evaluates.
++            resetStateForNewConfiguration();
++            return;
++        }
 +        // The IME asks for itself: the app's own show request may have reached the IME
 +        // before this command (another binder), and the hard-keyboard check refused it.
 +        requestShowSelf(0 /* flags: explicit */,
@@ -95,18 +102,10 @@ index f0a4412ef..81300f31d 100644
              @SoftInputShowHideReason int reason) {
          final var statsToken = createStatsToken(true /* show */, reason,
 diff --git a/core/java/android/widget/Editor.java b/core/java/android/widget/Editor.java
-index c34a1af37..d69da1695 100644
+index c34a1af37..d3ed385b7 100644
 --- a/core/java/android/widget/Editor.java
 +++ b/core/java/android/widget/Editor.java
-@@ -121,6 +121,7 @@ import android.view.ViewGroup.LayoutParams;
- import android.view.ViewParent;
- import android.view.ViewRootImpl;
- import android.view.ViewTreeObserver;
-+import android.view.WindowInsets;
- import android.view.WindowManager;
- import android.view.accessibility.AccessibilityNodeInfo;
- import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
-@@ -160,6 +161,7 @@ import java.util.Collections;
+@@ -160,6 +160,7 @@ import java.util.Collections;
  import java.util.Comparator;
  import java.util.HashMap;
  import java.util.List;
@@ -114,7 +113,7 @@ index c34a1af37..d69da1695 100644
  import java.util.Map;
  import java.util.Objects;
  
-@@ -198,6 +200,8 @@ public class Editor {
+@@ -198,6 +199,8 @@ public class Editor {
      private static final int ACTION_MODE_MENU_ITEM_ORDER_REPLACE = 9;
      private static final int ACTION_MODE_MENU_ITEM_ORDER_AUTOFILL = 10;
      private static final int ACTION_MODE_MENU_ITEM_ORDER_PASTE_AS_PLAIN_TEXT = 11;
@@ -123,7 +122,7 @@ index c34a1af37..d69da1695 100644
      private static final int ACTION_MODE_MENU_ITEM_ORDER_SECONDARY_ASSIST_ACTIONS_START = 50;
      private static final int ACTION_MODE_MENU_ITEM_ORDER_PROCESS_TEXT_INTENT_ACTIONS_START = 100;
  
-@@ -3404,9 +3408,61 @@ public class Editor {
+@@ -3404,9 +3407,59 @@ public class Editor {
                              && (selected == null || selected.isEmpty()))
                      .setOnMenuItemClickListener(mOnContextMenuItemClickListener);
          }
@@ -144,13 +143,11 @@ index c34a1af37..d69da1695 100644
 +        if (!mTextView.isTextEditable() || !mShowSoftInputOnFocus) {
 +            return false;
 +        }
++        // Not keyed on the IME inset: with a hardware keyboard LatinIME still shows its window
++        // (keys gone, maybe a suggestion strip), so the inset is visible without any keys.
 +        final Configuration config = mTextView.getResources().getConfiguration();
-+        if (config.keyboard == Configuration.KEYBOARD_NOKEYS
-+                || config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_YES) {
-+            return false;
-+        }
-+        final WindowInsets insets = mTextView.getRootWindowInsets();
-+        return insets == null || !insets.isVisible(WindowInsets.Type.ime());
++        return config.keyboard != Configuration.KEYBOARD_NOKEYS
++                && config.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES;
 +    }
 +
 +    /**
@@ -185,7 +182,7 @@ index c34a1af37..d69da1695 100644
      /**
       * Adjust icon spacing to align the texts.
       * @hide
-@@ -4820,6 +4876,12 @@ public class Editor {
+@@ -4820,6 +4873,12 @@ public class Editor {
  
              updateSelectAllItem(menu);
              updateReplaceItem(menu);
@@ -228,11 +225,50 @@ index c89d3fcaf..c9e0130f0 100644
          }
          return false;
      }
+diff --git a/services/core/java/com/android/server/input/InputManagerService.java b/services/core/java/com/android/server/input/InputManagerService.java
+index fae546b85..2f2a955ef 100644
+--- a/services/core/java/com/android/server/input/InputManagerService.java
++++ b/services/core/java/com/android/server/input/InputManagerService.java
+@@ -3633,6 +3633,12 @@ public class InputManagerService extends IInputManager.Stub
+          */
+         void notifyConfigurationChanged();
+ 
++        /**
++         * android-pc: the SW_TABLET_MODE switch changed. Built-in keyboards do not count as a
++         * hardware keyboard in tablet mode (DisplayContent#computeScreenConfiguration).
++         */
++        default void notifyTabletModeChanged(boolean inTabletMode) {}
++
+         /**
+          * This callback is invoked when the pointer location changes.
+          */
+@@ -3818,6 +3824,8 @@ public class InputManagerService extends IInputManager.Stub
+                     long whenNanos = (args.argi1 & 0xFFFFFFFFL) | ((long) args.argi2 << 32);
+                     boolean inTabletMode = (boolean) args.arg1;
+                     deliverTabletModeChanged(whenNanos, inTabletMode);
++                    // android-pc: the hardware keyboard of the configuration depends on it.
++                    mWindowManagerCallbacks.notifyTabletModeChanged(inTabletMode);
+                     break;
+                 case MSG_CURRENT_USER_CHANGED:
+                     handleCurrentUserChanged((int) msg.obj);
 diff --git a/services/core/java/com/android/server/wm/DisplayContent.java b/services/core/java/com/android/server/wm/DisplayContent.java
-index c55085d..f27d6c7 100644
+index c55085d..4623ca2 100644
 --- a/services/core/java/com/android/server/wm/DisplayContent.java
 +++ b/services/core/java/com/android/server/wm/DisplayContent.java
-@@ -2932,6 +2932,11 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+@@ -2924,6 +2924,12 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+ 
+         int keyboardPresence = 0;
+         int navigationPresence = 0;
++        // android-pc: a built-in or attachable keyboard (a convertible's, the Galaxy Tab's Book
++        // Cover) stays registered while it is folded away or detached; its driver reports that
++        // as SW_TABLET_MODE. In tablet mode only external keyboards (USB, Bluetooth) count.
++        final boolean tabletMode = mWmService.mInputManager.getSwitchState(-1,
++                InputDevice.SOURCE_ANY, InputManagerService.SW_TABLET_MODE)
++                == InputManagerService.KEY_STATE_DOWN;
+         final InputDevice[] devices = mWmService.mInputManager.getInputDevices();
+         final int len = devices != null ? devices.length : 0;
+         for (int i = 0; i < len; i++) {
+@@ -2932,6 +2938,11 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
              if (device.isVirtual()) {
                  continue;
              }
@@ -244,3 +280,32 @@ index c55085d..f27d6c7 100644
  
              // Check if input device can dispatch events to current display.
              if (!mWmService.mInputManager.canDispatchToDisplay(device.getId(), mDisplayId)) {
+@@ -2959,7 +2970,8 @@ class DisplayContent extends RootDisplayArea implements WindowManagerPolicy.Disp
+                 navigationPresence |= presenceFlag;
+             }
+ 
+-            if (device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC) {
++            if (device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC
++                    && !(tabletMode && !device.isExternal())) {
+                 config.keyboard = Configuration.KEYBOARD_QWERTY;
+                 keyboardPresence |= presenceFlag;
+             }
+diff --git a/services/core/java/com/android/server/wm/InputManagerCallback.java b/services/core/java/com/android/server/wm/InputManagerCallback.java
+index f8ef77de9..f9a68b3f5 100644
+--- a/services/core/java/com/android/server/wm/InputManagerCallback.java
++++ b/services/core/java/com/android/server/wm/InputManagerCallback.java
+@@ -165,6 +165,14 @@ final class InputManagerCallback implements InputManagerService.WindowManagerCal
+         Trace.traceEnd(TRACE_TAG_WINDOW_MANAGER);
+     }
+ 
++    /** android-pc: recompute the configuration's hardware keyboard on SW_TABLET_MODE. */
++    @Override
++    public void notifyTabletModeChanged(boolean inTabletMode) {
++        synchronized (mService.mGlobalLock) {
++            mService.mRoot.forAllDisplays(DisplayContent::sendNewConfiguration);
++        }
++    }
++
+     /** Returns {@code true} if the change of input devices may affect display configuration. */
+     private boolean updateLastInputConfigurationSources() {
+         final InputDevice[] devices = mService.mInputManager.getInputDevices();
