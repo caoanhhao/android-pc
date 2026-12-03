@@ -47,6 +47,8 @@ ALLOWED_EMAIL='caoanhhao2@gmail.com'
 die() { echo "dev: $*" >&2; exit 1; }
 say() { echo "dev: $*"; }
 g() { git -C "$SELF" "$@"; }
+# timeout(1) runs programs, not shell functions: fetch through git itself.
+fetch_main() { timeout 20 git -C "$SELF" fetch -q origin main 2>/dev/null; }
 branch() { g symbolic-ref --quiet --short HEAD || echo HEAD; }
 free_gb() { df -BG --output=avail / | tail -1 | tr -dc '0-9'; }
 builds_running() { pgrep -x "$BUILDS" >/dev/null || pgrep -f "java .*GradleDaemon" >/dev/null; }
@@ -62,7 +64,7 @@ wait_builds() {
 
 # HEAD must contain main (local and the last fetched origin/main).
 need_main() {
-    timeout 20 g fetch -q origin main 2>/dev/null || say "fetch failed (offline?)"
+    fetch_main || say "fetch failed (offline?)"
     local r
     for r in refs/heads/main origin/main; do
         g merge-base --is-ancestor "$r" HEAD || die "$(branch) lacks $r: tools/dev.sh sync"
@@ -70,7 +72,7 @@ need_main() {
 }
 
 sync() {
-    timeout 20 g fetch -q origin main 2>/dev/null || say "fetch failed (offline?)"
+    fetch_main || say "fetch failed (offline?)"
     [[ -z $(g status --porcelain --untracked-files=no) ]] || die "local changes: commit or stash first"
     local cur r; cur=$(branch)
     for r in origin/main refs/heads/main; do
@@ -194,7 +196,7 @@ release() {
     date=${RELEASE_DATE:-$(date +%Y%m%d)}; tag=aosp17-$date
     rel=$MAIN/out/release/$tag; wd=$MAIN/out/waydroid-aosp17/release-$date
     [[ $(branch) == main ]] || die "releases come from main"
-    timeout 20 g fetch -q origin main || die "fetch failed"
+    fetch_main || die "fetch failed"
     [[ $(g rev-parse HEAD) == $(g rev-parse origin/main) ]] || die "HEAD is not origin/main: pull or push first"
     [[ -z $(g status --porcelain --untracked-files=no) ]] || die "uncommitted changes"
     case $step in
@@ -220,10 +222,18 @@ release() {
             say "$rel/$name.tar.xz; INSTALL-gts7l.md is still written by hand" ;;
         upload)
             [[ -f $rel/SHA256SUMS ]] && (cd "$rel" && sha256sum -c --quiet SHA256SUMS) || die "$rel incomplete"
+            # A draft creates no tag, and INSTALL-gts7l.md clones the tag: push it now.
+            local head; head=$(g rev-parse HEAD)
+            if [[ -z $(g ls-remote --tags origin "refs/tags/$tag") ]]; then
+                g tag -f "$tag" "$head" && g push -q origin "refs/tags/$tag"
+                say "tag $tag pushed at $(g rev-parse --short "$head")"
+            elif [[ $(g ls-remote --tags origin "refs/tags/$tag" | cut -f1) != "$head" ]]; then
+                die "tag $tag on origin is not HEAD: a published release keeps its tag; use another RELEASE_DATE"
+            fi
             if gh release view "$tag" >/dev/null 2>&1; then
                 gh release upload "$tag" --clobber "$rel"/*
             else
-                gh release create "$tag" --draft --target "$(g rev-parse HEAD)" \
+                gh release create "$tag" --draft --verify-tag \
                     --title "android-pc $tag" --notes-file "$rel/NOTES.md" "$rel"/*
             fi
             say "draft $tag: $(gh release view "$tag" --json url --jq .url); the user publishes it" ;;
