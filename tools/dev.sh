@@ -218,8 +218,11 @@ release() {
             (cd "$st/$name" && sha256sum -c --quiet SHA256SUMS)
             tar -C "$st" -cf - "$name" | taskset -c 8-15 xz -T8 -6 > "$rel/$name.tar.xz"
             /usr/bin/rm -rf "$st"
+            sed -e 1d -e "s/{{DATE}}/$date/g; s/{{TAG}}/$tag/g; s/{{BUILD}}/$(cat "$im/BUILD")/g; s/{{COMMIT}}/${c:0:7}/g" \
+                "$SELF/docs/release-INSTALL-gts7l.md" > "$rel/INSTALL-gts7l.md"
+            ! grep -n '{{[A-Z]*}}' "$rel/INSTALL-gts7l.md" || die "unfilled placeholder in INSTALL-gts7l.md"
             (cd "$rel" && sha256sum -- $(ls | grep -vx SHA256SUMS) > SHA256SUMS)
-            say "$rel/$name.tar.xz; INSTALL-gts7l.md is still written by hand" ;;
+            say "$rel/$name.tar.xz and INSTALL-gts7l.md" ;;
         upload)
             [[ -f $rel/SHA256SUMS ]] && (cd "$rel" && sha256sum -c --quiet SHA256SUMS) || die "$rel incomplete"
             local head remote draft built; head=$(g rev-parse HEAD)
