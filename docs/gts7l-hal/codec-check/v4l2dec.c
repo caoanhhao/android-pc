@@ -4,6 +4,13 @@
 // reports, the frame count and the time; with OUT.y it writes each frame's luma (width x
 // height, no padding) for comparison with a software decode. v4l2-ctl cannot do this here: it
 // treats qcom-iris as no codec because the capture queue lists compressed formats (Q08C).
+// V4L2DEC_W/V4L2DEC_H set the coded size given to S_FMT (default 1280x720).
+// V4L2DEC_SEEK=N seeks back to the start after every N units, the way v4l2_codec2 flushes:
+// STREAMOFF both queues, STREAMON both, requeue (V4L2DEC_SEEKS=K seeks at most, default 10;
+// V4L2DEC_CAPFIRST=1 stops CAPTURE first, as v4l2_codec2 does).
+// V4L2DEC_TS=N prints, for the first N decoded frames, its timestamp (input order number) and
+// the number of units queued so far (TS/QUEUED), which shows the decoder's latency.
+// V4L2DEC_EXTRA=N asks for N capture buffers beyond the driver's minimum (default 4).
 // Build: aarch64-linux-android30-clang -O2 -static v4l2dec.c -o v4l2dec
 #include <errno.h>
 #include <fcntl.h>
@@ -71,7 +78,8 @@ static void setup_capture(void) {
     xioctl(VIDIOC_G_FMT, &capfmt, "G_FMT cap");
     struct v4l2_control min = {.id = V4L2_CID_MIN_BUFFERS_FOR_CAPTURE};
     ioctl(fd, VIDIOC_G_CTRL, &min);
-    struct v4l2_requestbuffers rb = {.count = min.value + 4,
+    const char *extra = getenv("V4L2DEC_EXTRA");    /* capture buffers beyond the minimum */
+    struct v4l2_requestbuffers rb = {.count = min.value + (extra ? atoi(extra) : 4),
                                      .type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
                                      .memory = V4L2_MEMORY_MMAP};
     if (rb.count > MAXCAP) rb.count = MAXCAP;
@@ -109,8 +117,8 @@ int main(int argc, char **argv) {
 
     struct v4l2_format f = {.type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE};
     f.fmt.pix_mp.pixelformat = argv[2][0] | argv[2][1] << 8 | argv[2][2] << 16 | argv[2][3] << 24;
-    f.fmt.pix_mp.width = 1280;
-    f.fmt.pix_mp.height = 720;
+    f.fmt.pix_mp.width = getenv("V4L2DEC_W") ? atoi(getenv("V4L2DEC_W")) : 1280;
+    f.fmt.pix_mp.height = getenv("V4L2DEC_H") ? atoi(getenv("V4L2DEC_H")) : 720;
     f.fmt.pix_mp.num_planes = 1;
     f.fmt.pix_mp.plane_fmt[0].sizeimage = 2 << 20;
     xioctl(VIDIOC_S_FMT, &f, "S_FMT out");
@@ -145,7 +153,30 @@ int main(int argc, char **argv) {
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     int stopped = 0, done = 0, frames = 0, changes = 0;
+    int seek_every = getenv("V4L2DEC_SEEK") ? atoi(getenv("V4L2DEC_SEEK")) : 0;
+    int seeks_left = getenv("V4L2DEC_SEEKS") ? atoi(getenv("V4L2DEC_SEEKS")) : 10;
+    int since_seek = queued, seeks = 0;
     while (!done) {
+        if (seek_every && ncap && !eof && seeks_left > 0 && since_seek >= seek_every) {
+            int capfirst = getenv("V4L2DEC_CAPFIRST") != NULL;
+            int t = capfirst ? V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE : V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
+            xioctl(VIDIOC_STREAMOFF, &t, "STREAMOFF");
+            t = capfirst ? V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE : V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+            xioctl(VIDIOC_STREAMOFF, &t, "STREAMOFF");
+            rewind(in);
+            t = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE;
+            xioctl(VIDIOC_STREAMON, &t, "STREAMON out");
+            t = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+            xioctl(VIDIOC_STREAMON, &t, "STREAMON cap");
+            for (unsigned i = 0; i < ncap; i++) qcap(i);
+            for (unsigned i = 0; i < nout; i++) {
+                if (fill(i)) queued++;
+                else eof = 1;
+            }
+            since_seek = 0;
+            seeks_left--;
+            seeks++;
+        }
         if (eof && !stopped) {
             struct v4l2_decoder_cmd cmd = {.cmd = V4L2_DEC_CMD_STOP};
             xioctl(VIDIOC_DECODER_CMD, &cmd, "DECODER_CMD stop");
@@ -170,7 +201,7 @@ int main(int argc, char **argv) {
                                     .memory = V4L2_MEMORY_MMAP, .length = 1, .m.planes = &pl};
             while (ioctl(fd, VIDIOC_DQBUF, &b) == 0) {
                 if (!eof) {
-                    if (fill(b.index)) queued++;
+                    if (fill(b.index)) queued++, since_seek++;
                     else eof = 1;
                 }
             }
@@ -181,6 +212,12 @@ int main(int argc, char **argv) {
                                     .memory = V4L2_MEMORY_MMAP, .length = 1, .m.planes = &pl};
             while (ioctl(fd, VIDIOC_DQBUF, &b) == 0) {
                 if (pl.bytesused) {
+                    static int ts_left = -1;
+                    if (ts_left < 0) ts_left = getenv("V4L2DEC_TS") ? atoi(getenv("V4L2DEC_TS")) : 0;
+                    if (ts_left > 0) {
+                        printf("%ld/%d%s", (long)b.timestamp.tv_usec, queued, --ts_left ? " " : "\n");
+                        fflush(stdout);
+                    }
                     frames++;
                     if (out) {
                         struct v4l2_pix_format_mplane *p = &capfmt.fmt.pix_mp;
@@ -203,8 +240,8 @@ int main(int argc, char **argv) {
     }
     clock_gettime(CLOCK_MONOTONIC, &t1);
     double ms = (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6;
-    printf("%s: %d units in, %d frames out in %.0f ms (%.0f fps)\n", argv[3], queued, frames, ms,
-           frames * 1000.0 / ms);
+    printf("%s: %d units in, %d frames out in %.0f ms (%.0f fps), %d seeks\n", argv[3], queued,
+           frames, ms, frames * 1000.0 / ms, seeks);
     if (out) fclose(out);
     return frames > 0 ? 0 : 1;
 }

@@ -16,7 +16,7 @@ end (test keys deleted, the PIN cleared). SELinux is **Permissive** on this buil
 | USB gadget: NCM | **Partial**: link and ARP up, no IP traffic under Android (fix on the USB HAL branch, untested, §4) |
 | IUsb / IUsbGadget HAL | **Absent** on this build; Rust HAL `hals/usb` added since, untested on the tablet (§4) |
 | Codec2 `IComponentStore/software` | **Fixed** on branch `claude/gts7l-fix-codecs-991283` (two vendor properties); proven at runtime, see §5 |
-| Hardware video codec (SM8250, qcom-iris) | **Kernel works** (H.264/HEVC/VP9 decode bit-exact); Codec2 HAL built, not yet run on the tablet (§5) |
+| Hardware video codec (SM8250, qcom-iris) | **Works**: H.264, HEVC (up to 4K60, seeks, crash recovery) and VP9 decode through Codec2 (§5) |
 | Camera | **Absent** (no provider, 0 cameras) |
 | CAS | Present: AOSP example service with the ClearKey plugin only |
 
@@ -501,8 +501,7 @@ Still open:
 - **HEVC hangs** through `c2.v4l2.hevc.decoder`: Codec2 sends VPS/SPS/PPS (+SEI) as a separate
   CSD buffer, and iris never raises the source change for it (`v4l2dec` on the same stream: one
   unit per access unit decodes 90/90, the parameter sets split into their own buffer give 0
-  frames). H.264 copes with separate SPS and PPS buffers. Fix idea: prepend the CSD to the first
-  frame in the HAL for HEVC.
+  frames). H.264 copes with separate SPS and PPS buffers. Fixed 2026-12-03 (below).
 - The iris firmware holds the last decoded frame until the next input arrives (gen1 has no
   decode-order output in the driver).
 
@@ -539,9 +538,72 @@ served over `adb reverse` played 8 s each: HEVC 1440x720 60 fps through `c2.andr
 and HEVC 4096x2048 60 fps at 40 Mbit/s (Surface mode) to its end, 180 frames, 8 dropped. No
 `deadbead` in dmesg afterwards.
 
-Still open: hardware HEVC (the firmware crash), and the driver not recovering from a firmware
-crash (any crash, also an H.264 one after a network drop, disables hardware decode until reboot).
 A browser opened before the change keeps its cached codec list until it restarts.
+
+**HEVC back on iris: the crash was every seek (2026-12-03).** Tools: `v4l2dec` (raw V4L2, now
+with `V4L2DEC_SEEK=N` flushes, `V4L2DEC_CAPFIRST=1` for v4l2_codec2's stop order,
+`V4L2DEC_W/H`, `V4L2DEC_TS`), `CodecCheck` (`CC_NOCSD`, `CC_SURFACE`, `CC_SEEK`, `CC_PTS`), a
+module copy of the driver with a trace ring of every buffer handed to and returned by the
+firmware (dumped on a sys error), and a test page in Brave that seeks every few seconds and
+reports `getVideoPlaybackQuality()`. Plain HEVC decode was never the problem: 1440x720 (1200
+frames) and 4096x2048 (480) decode through raw V4L2 without an error, bit-exact. Four separate
+bugs:
+
+- **Firmware crash on every seek (kernel patch 0322).** A seek (v4l2_codec2 and Chromium flush
+  this way) streams both queues off and on. On HFI gen1 the first STREAMOFF flushed the session;
+  the second found the instance no longer STREAMING and took the close path, SESSION_STOP and
+  RELEASE_RESOURCES; the next STREAMON sent LOAD_RESOURCES and START, and the firmware died
+  (`sys error ... deadbead`) within a millisecond of getting its DPB and output buffers back. The
+  trace also showed `iris_create_internal_buffers()` handing the firmware a second BIN and
+  SCRATCH_1 set while it still owned the first, and the capture STREAMON freeing the DPB buffers.
+  Reproduced with `V4L2DEC_SEEK`: the first seek crashed, at 1440x720 and 4096x2048 alike. Fix,
+  as venus does on the same firmware: a streamoff only flushes (all ports unless a resolution
+  change is in progress), the session stays loaded and started, it is unloaded only when the file
+  is closed; internal buffers that still fit are kept and only missing ones created. Stopping
+  CAPTURE with FLUSH_OUTPUT alone (v4l2_codec2 stops CAPTURE first) left the firmware hung when
+  OUTPUT stopped next.
+- **No recovery after a crash: deadlock (kernel patch 0321).** Upstream's "use disable_irq()
+  during power-off" (CVE-2026-89869) waits for the threaded IRQ handler in
+  `iris_vpu_power_off()`, whose callers hold `core->lock`, which the handler takes first. Any
+  interrupt during power-off deadlocks: `rmmod` hung in D state every time, and the same path is
+  `iris_sys_error_handler()`. The handler now checks a `hw_off` flag under `core->lock` instead.
+- **No recovery after a hang (kernel patch 0323).** When the firmware stops answering without a
+  sys error, nothing restarted it: `session open failed`, `skip power collapse, wfi=0x1,
+  idle=0x40000000` every 2 s, as seen on 2026-12-02. A session command that times out now
+  restarts the firmware like a sys error (not for sessions already dead from an earlier crash).
+- **HEVC CSD stall (`aosp17-v4l2-codec2-iris.patch`).** An HEVC buffer that carries only
+  parameter sets (VPS/SPS/PPS, with or without SEI; HFI CODECCONFIG flag or not) stalls the
+  gen1 session for good: no source change, no buffer back (`v4l2dec` with the parameter sets
+  split off: 0 frames). Codec2 clients that use MediaExtractor (hvcC) send them that way.
+  `DecodeComponent` keeps HEVC CSD and sends it in front of the next frame (again after a flush).
+
+Checked on the tablet with the patched module loaded by hand, the codec XML bind-mounted and
+`mediaserver` restarted:
+- Raw V4L2, both stop orders: 50 seeks in HEVC 1440x720, 20 in 4096x2048, H.264 and VP9
+  seeks; frames bit-exact against ffmpeg (HEVC and H.264, 90/90).
+- A forced firmware crash (old stop path): the next sessions decode, runtime PM suspends. A
+  forced hang (FLUSH_OUTPUT then no flush): one restart (`no response from the firmware,
+  restarting it`), then decode works. `rmmod`/`insmod` cycles work.
+- Brave, `c2.v4l2.hevc.decoder`, a seek every 2-4 s: 1280x720 30 fps (623 frames in 20 s,
+  10 dropped), 1440x720 60 fps (1926 frames in 32 s, 11 dropped), 4096x2048 60 fps (1875
+  frames in 32 s, 11 dropped; 40 Mbit/s noise: 1081 in 20 s, 7 dropped). No error, nothing in
+  dmesg. H.264 1440x720 60 fps: 1551 frames, 10 dropped.
+- `CodecCheck` through `c2.v4l2.hevc.decoder` (MP4 with hvcC, so the CSD comes separately):
+  `hevc.mp4` 90/90; 1440x720 60 fps Surface mode 720/720, output pts in order; 4096x2048 with
+  10 seeks and 1440x720 ByteBuffer mode with 10 seeks to EOS. AVC and VP9 unchanged (90/90).
+  The CSD copy has to come from the dmabuf heap allocator (`C2PlatformAllocatorStore::ION`) and
+  be at least as big as the client's buffer: the basic linear pool's buffers and smaller ones
+  fail `VIDIOC_QBUF` (vb2 cannot attach a dmabuf smaller than the plane).
+- A test clip muxed from a raw HEVC stream with B-frames carries pts = dts in its MP4; players
+  then show frames out of order and Brave drops about 20 % with any decoder. Clips for these
+  tests must be encoded straight to MP4 (`ffmpeg ... -c:v libx265 out.mp4`).
+
+`media_codecs_c2.xml` lists `c2.v4l2.hevc.decoder` again, up to 4096x2304 at 60 fps
+(blocks-per-second 2211840; AVC and VP9 keep 1036800, about 4K at 30 fps).
+
+Still open: the vb2 `WARNING` in `vb2_buffer_done` from `iris_helper_buffers_done()` when a
+crashed session closes (harmless, seen with 0315); whether a broken H.264 stream (Artemis after a
+network drop) still crashes the firmware is untested, but the driver now recovers from it.
 
 Untested, for the first flash of the merged build:
 - `service list | grep IComponentStore/default`, `dumpsys android.hardware.media.c2.IComponentStore/default`

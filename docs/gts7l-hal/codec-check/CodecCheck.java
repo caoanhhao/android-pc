@@ -1,8 +1,14 @@
+import android.graphics.ImageFormat;
+import android.hardware.HardwareBuffer;
+import android.media.Image;
+import android.media.ImageReader;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
+import android.os.Handler;
+import android.os.HandlerThread;
 import java.nio.ByteBuffer;
 
 /**
@@ -11,6 +17,11 @@ import java.nio.ByteBuffer;
  *   decode FILE [CODEC]       decodes every track of FILE (by default with the first codec
  *                             MediaCodecList picks), prints the codec, frame count and time
  *   encode MIME [W H FRAMES]  encodes FRAMES synthetic YUV frames, prints the output size
+ * Decode options (environment): CC_NOCSD=1 drops csd-0..2 from the track format (for streams
+ * with in-band parameter sets), CC_SURFACE=1 decodes to a Surface (an ImageReader that drops
+ * every frame) instead of ByteBuffers, CC_SEEK=N seeks back to the start (flush) after every N
+ * input samples, CC_SEEKS=K stops seeking after K seeks (default 10), CC_PTS=N prints the
+ * presentation time of the first N output frames.
  */
 public class CodecCheck {
     public static void main(String[] args) throws Exception {
@@ -53,9 +64,36 @@ public class CodecCheck {
         ex.selectTrack(track);
         MediaFormat fmt = ex.getTrackFormat(track);
         String mime = fmt.getString(MediaFormat.KEY_MIME);
+        if (System.getenv("CC_NOCSD") != null) {
+            fmt.removeKey("csd-0");
+            fmt.removeKey("csd-1");
+            fmt.removeKey("csd-2");
+        }
+        boolean video = mime.startsWith("video/");
+        ImageReader reader = null;
+        HandlerThread ht = null;
+        if (video && System.getenv("CC_SURFACE") != null) {
+            ht = new HandlerThread("frames");
+            ht.start();
+            reader = ImageReader.newInstance(fmt.getInteger(MediaFormat.KEY_WIDTH),
+                    fmt.getInteger(MediaFormat.KEY_HEIGHT), ImageFormat.PRIVATE, 8,
+                    HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE);
+            reader.setOnImageAvailableListener(r -> {
+                Image im = r.acquireNextImage();
+                if (im != null) im.close();
+            }, new Handler(ht.getLooper()));
+        }
+        int seekEvery = System.getenv("CC_SEEK") != null
+                ? Integer.parseInt(System.getenv("CC_SEEK")) : 0;
+        int seeksLeft = System.getenv("CC_SEEKS") != null
+                ? Integer.parseInt(System.getenv("CC_SEEKS")) : 10;
+        int seeks = 0, sinceSeek = 0;
+        int ptsLeft = System.getenv("CC_PTS") != null
+                ? Integer.parseInt(System.getenv("CC_PTS")) : 0;
+        StringBuilder pts = new StringBuilder();
         MediaCodec c = codecName != null ? MediaCodec.createByCodecName(codecName)
                 : MediaCodec.createDecoderByType(mime);
-        c.configure(fmt, null, null, 0);
+        c.configure(fmt, reader != null ? reader.getSurface() : null, null, 0);
         c.start();
         MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
         long t0 = System.nanoTime();
@@ -63,6 +101,13 @@ public class CodecCheck {
         long outBytes = 0;
         boolean inEos = false, outEos = false;
         while (!outEos && System.nanoTime() - t0 < 60_000_000_000L) {
+            if (!inEos && seekEvery > 0 && sinceSeek >= seekEvery && seeksLeft > 0) {
+                c.flush();
+                ex.seekTo(0, MediaExtractor.SEEK_TO_PREVIOUS_SYNC);
+                sinceSeek = 0;
+                seeksLeft--;
+                seeks++;
+            }
             if (!inEos) {
                 int i = c.dequeueInputBuffer(10_000);
                 if (i >= 0) {
@@ -73,18 +118,23 @@ public class CodecCheck {
                     } else {
                         c.queueInputBuffer(i, 0, n, ex.getSampleTime(), 0);
                         inSamples++;
+                        sinceSeek++;
                         ex.advance();
                     }
                 }
             }
             int o = c.dequeueOutputBuffer(bi, 10_000);
             if (o >= 0) {
+                if (bi.size > 0 && ptsLeft > 0) {
+                    pts.append(bi.presentationTimeUs / 1000).append(' ');
+                    ptsLeft--;
+                }
                 if (bi.size > 0) {
                     outFrames++;
                     outBytes += bi.size;
                 }
                 outEos = (bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
-                c.releaseOutputBuffer(o, false);
+                c.releaseOutputBuffer(o, reader != null && bi.size > 0);
             }
         }
         long ms = (System.nanoTime() - t0) / 1_000_000;
@@ -95,9 +145,13 @@ public class CodecCheck {
                         + of.getInteger(MediaFormat.KEY_CHANNEL_COUNT) + "ch";
         System.out.println("decode " + path + " track " + track + " " + mime + " codec="
                 + c.getName() + " in=" + inSamples + " out=" + outFrames + " bytes=" + outBytes
-                + " " + shape + " " + ms + "ms" + (outEos ? " EOS" : " TIMEOUT"));
+                + " " + shape + " " + ms + "ms" + (seeks > 0 ? " seeks=" + seeks : "")
+                + (reader != null ? " surface" : "") + (outEos ? " EOS" : " TIMEOUT"));
+        if (pts.length() > 0) System.out.println("pts ms: " + pts);
         c.stop();
         c.release();
+        if (reader != null) reader.close();
+        if (ht != null) ht.quitSafely();
         ex.release();
         return outEos && outFrames > 0;
     }

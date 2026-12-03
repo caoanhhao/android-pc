@@ -1,0 +1,257 @@
+From f908539005f82744c96cfdf9aec484cc70e47c1f Mon Sep 17 00:00:00 2001
+From: caoanhhao <caoanhhao2@gmail.com>
+Date: Thu, 3 Dec 2026 08:35:58 +0700
+Subject: [PATCH] media: iris: gen1 decoder: keep the session loaded across a
+ seek
+
+A seek streams both queues off and on again (the stateful decoder spec;
+v4l2_codec2 and Chromium do it on every flush). On HFI gen1 the first
+STREAMOFF flushes the session, but the second one found the instance no longer
+STREAMING and went down the close path: SESSION_STOP and
+SESSION_RELEASE_RESOURCES. The following STREAMON then sent LOAD_RESOURCES and
+START again, and the SM8250 firmware crashed (sys error type 1, data2
+0xdeadbead) as soon as it got the DPB and output buffers back, within a
+millisecond, every time. HEVC in the browser on a Galaxy Tab S7 died after a
+few seconds this way.
+
+Do what venus does on the same firmware: a streamoff only flushes, the session
+stays loaded and started, and STREAMON just queues the buffers again (the gen1
+session_start already skips LOAD_RESOURCES/START while LOAD_RESOURCES is set).
+The session is stopped and its resources released only when the file is being
+closed (new inst->closing, set before the queues are released), with
+session_close as a fallback.
+
+The flush has to return everything the firmware holds: stopping CAPTURE now
+flushes all ports, as venus does, unless a resolution change is in progress
+(the only case where the input keeps decoding without CAPTURE). v4l2_codec2
+stops CAPTURE first; with FLUSH_OUTPUT there, the firmware still owned the
+bitstream buffers when OUTPUT stopped, and a flush then left it hung.
+
+The internal buffers have to survive this too. iris_create_internal_buffers()
+allocated min_count new buffers on every streamon, so the second STREAMON
+handed the firmware a second BIN and SCRATCH_1 set while it still owned the
+first, and the capture STREAMON freed the DPB buffers the flush had returned.
+Keep buffers that are still big enough instead: create only the missing ones,
+and destroy a dequeued buffer only when it is too small for the stream.
+
+With this, seeks in both stop orders (20 in 1440x720, 15 in 4096x2048 HEVC,
+H.264 and VP9 too) decode without an error in a raw V4L2 test, and frames stay
+bit-exact against ffmpeg.
+
+Signed-off-by: caoanhhao <caoanhhao2@gmail.com>
+---
+ .../media/platform/qcom/iris/iris_buffer.c    | 38 ++++++++++-
+ .../media/platform/qcom/iris/iris_buffer.h    |  1 +
+ .../qcom/iris/iris_hfi_gen1_command.c         | 67 +++++++++++++------
+ .../media/platform/qcom/iris/iris_instance.h  |  2 +
+ drivers/media/platform/qcom/iris/iris_vidc.c  |  1 +
+ 5 files changed, 88 insertions(+), 21 deletions(-)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_buffer.c b/drivers/media/platform/qcom/iris/iris_buffer.c
+index eb8de60c1..5e4dc2287 100644
+--- a/drivers/media/platform/qcom/iris/iris_buffer.c
++++ b/drivers/media/platform/qcom/iris/iris_buffer.c
+@@ -569,9 +569,22 @@ int iris_create_internal_buffers(struct iris_inst *inst, u32 plane)
+ 	iris_get_int_buf_tbl(inst, plane, &internal_buf_type, &internal_buffer_count);
+ 
+ 	for (i = 0; i < internal_buffer_count; i++) {
++		struct iris_buffer *buf;
++		u32 usable = 0, next_index = 0;
++
+ 		buffers = &inst->buffers[internal_buf_type[i]];
+-		for (j = 0; j < buffers->min_count; j++) {
+-			ret = iris_create_internal_buffer(inst, internal_buf_type[i], j);
++		/*
++		 * Keep using buffers that are still big enough (a seek streams the queues off and on
++		 * again with the same stream): the firmware may still reference them.
++		 */
++		list_for_each_entry(buf, &buffers->list, list) {
++			next_index = max(next_index, buf->index + 1);
++			if (!(buf->attr & BUF_ATTR_PENDING_RELEASE) &&
++			    buf->buffer_size >= buffers->size)
++				usable++;
++		}
++		for (j = usable; j < buffers->min_count; j++) {
++			ret = iris_create_internal_buffer(inst, internal_buf_type[i], next_index++);
+ 			if (ret)
+ 				return ret;
+ 		}
+@@ -677,6 +690,10 @@ static int iris_destroy_internal_buffers(struct iris_inst *inst, u32 plane, bool
+ 			 */
+ 			if (!force && buf->attr & BUF_ATTR_QUEUED)
+ 				continue;
++			/* Still fits the stream: keep it (see iris_create_internal_buffers()). */
++			if (!force && buf->buffer_size >= buffers->size &&
++			    !(buf->attr & BUF_ATTR_PENDING_RELEASE))
++				continue;
+ 
+ 			iris_destroy_internal_buffer(inst, buf);
+ 		}
+@@ -700,6 +717,23 @@ int iris_destroy_all_internal_buffers(struct iris_inst *inst, u32 plane)
+ 	return iris_destroy_internal_buffers(inst, plane, true);
+ }
+ 
++/*
++ * The firmware dropped its reference to the internal buffers of @plane (gen1 RELEASE_RESOURCES):
++ * mark them as not queued, so the next streamon hands the same buffers to it again.
++ */
++void iris_internal_buffers_released(struct iris_inst *inst, u32 plane)
++{
++	const u32 *internal_buf_type;
++	struct iris_buffer *buf;
++	u32 i, len;
++
++	iris_get_int_buf_tbl(inst, plane, &internal_buf_type, &len);
++	for (i = 0; i < len; i++)
++		list_for_each_entry(buf, &inst->buffers[internal_buf_type[i]].list, list)
++			if (internal_buf_type[i] != BUF_DPB)
++				buf->attr &= ~BUF_ATTR_QUEUED;
++}
++
+ int iris_destroy_dequeued_internal_buffers(struct iris_inst *inst, u32 plane)
+ {
+ 	return iris_destroy_internal_buffers(inst, plane, false);
+diff --git a/drivers/media/platform/qcom/iris/iris_buffer.h b/drivers/media/platform/qcom/iris/iris_buffer.h
+index ab8e5d953..ffc960f1e 100644
+--- a/drivers/media/platform/qcom/iris/iris_buffer.h
++++ b/drivers/media/platform/qcom/iris/iris_buffer.h
+@@ -115,6 +115,7 @@ int iris_queue_internal_deferred_buffers(struct iris_inst *inst, enum iris_buffe
+ void iris_destroy_internal_buffer(struct iris_inst *inst, struct iris_buffer *buffer);
+ int iris_destroy_all_internal_buffers(struct iris_inst *inst, u32 plane);
+ int iris_destroy_dequeued_internal_buffers(struct iris_inst *inst, u32 plane);
++void iris_internal_buffers_released(struct iris_inst *inst, u32 plane);
+ int iris_alloc_and_queue_persist_bufs(struct iris_inst *inst, enum iris_buffer_type buf_type);
+ int iris_alloc_and_queue_input_int_bufs(struct iris_inst *inst);
+ int iris_queue_buffer(struct iris_inst *inst, struct iris_buffer *buf);
+diff --git a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+index f6e9cbfcc..0a694a9c3 100644
+--- a/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
++++ b/drivers/media/platform/qcom/iris/iris_hfi_gen1_command.c
+@@ -139,10 +139,36 @@ static void iris_hfi_gen1_packet_session_cmd(struct iris_inst *inst,
+ 	packet->shdr.session_id = inst->session_id;
+ }
+ 
++/* Stops the firmware session and releases its resources (LOAD_RESOURCES undone). */
++static void iris_hfi_gen1_session_unload(struct iris_inst *inst)
++{
++	struct iris_core *core = inst->core;
++	struct hfi_session_pkt pkt;
++	int ret;
++
++	reinit_completion(&inst->completion);
++	iris_hfi_gen1_packet_session_cmd(inst, &pkt, HFI_CMD_SESSION_STOP);
++	ret = iris_hfi_queue_cmd_write(core, &pkt, pkt.shdr.hdr.size);
++	if (!ret)
++		iris_wait_for_session_response(inst, false);
++
++	reinit_completion(&inst->completion);
++	iris_hfi_gen1_packet_session_cmd(inst, &pkt, HFI_CMD_SESSION_RELEASE_RESOURCES);
++	ret = iris_hfi_queue_cmd_write(core, &pkt, pkt.shdr.hdr.size);
++	if (!ret)
++		iris_wait_for_session_response(inst, false);
++
++	iris_inst_change_sub_state(inst, IRIS_INST_SUB_LOAD_RESOURCES, 0);
++	iris_internal_buffers_released(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE);
++}
++
+ static int iris_hfi_gen1_session_close(struct iris_inst *inst)
+ {
+ 	struct hfi_session_pkt packet;
+ 
++	if (inst->domain == DECODER && inst->sub_state & IRIS_INST_SUB_LOAD_RESOURCES)
++		iris_hfi_gen1_session_unload(inst);
++
+ 	iris_hfi_gen1_packet_session_cmd(inst, &packet, HFI_CMD_SYS_SESSION_END);
+ 
+ 	return iris_hfi_queue_cmd_write(inst->core, &packet, packet.shdr.hdr.size);
+@@ -194,11 +220,28 @@ static int iris_hfi_gen1_session_stop(struct iris_inst *inst, u32 plane)
+ 	int ret = 0;
+ 
+ 	if (inst->domain == DECODER) {
+-		if (inst->state == IRIS_INST_STREAMING) {
+-			if (V4L2_TYPE_IS_OUTPUT(plane))
+-				flush_type = HFI_FLUSH_ALL;
+-			else if (V4L2_TYPE_IS_CAPTURE(plane))
++		/*
++		 * With the other queue already off, the session is unloaded only when the
++		 * file is being closed. A seek streams both queues off and on again, and the
++		 * gen1 firmware crashes (sys error 0xdeadbead) when it gets output buffers
++		 * after STOP, RELEASE_RESOURCES, LOAD_RESOURCES and START: keep the session
++		 * loaded and started then and only flush it, as venus does. The flush must
++		 * cover the input too: v4l2_codec2 stops CAPTURE first (FLUSH_OUTPUT), and the
++		 * firmware still owns the bitstream buffers when OUTPUT stops.
++		 */
++		bool keep = inst->state != IRIS_INST_STREAMING &&
++			    inst->sub_state & IRIS_INST_SUB_LOAD_RESOURCES && !inst->closing;
++
++		if (inst->state == IRIS_INST_STREAMING || keep) {
++			/*
++			 * Only a resolution change keeps decoding the input while CAPTURE is
++			 * off; otherwise flush everything, as venus does (FLUSH_OUTPUT alone left
++			 * the firmware hung when OUTPUT stopped next).
++			 */
++			if (V4L2_TYPE_IS_CAPTURE(plane) && inst->sub_state & IRIS_INST_SUB_DRC)
+ 				flush_type = HFI_FLUSH_OUTPUT;
++			else
++				flush_type = HFI_FLUSH_ALL;
+ 
+ 			reinit_completion(&inst->flush_completion);
+ 
+@@ -213,21 +256,7 @@ static int iris_hfi_gen1_session_stop(struct iris_inst *inst, u32 plane)
+ 				ret = iris_wait_for_session_response(inst, true);
+ 			}
+ 		} else if (inst->sub_state & IRIS_INST_SUB_LOAD_RESOURCES) {
+-			reinit_completion(&inst->completion);
+-			iris_hfi_gen1_packet_session_cmd(inst, &pkt, HFI_CMD_SESSION_STOP);
+-			ret = iris_hfi_queue_cmd_write(core, &pkt, pkt.shdr.hdr.size);
+-			if (!ret)
+-				ret = iris_wait_for_session_response(inst, false);
+-
+-			reinit_completion(&inst->completion);
+-			iris_hfi_gen1_packet_session_cmd(inst, &pkt,
+-							 HFI_CMD_SESSION_RELEASE_RESOURCES);
+-			ret = iris_hfi_queue_cmd_write(core, &pkt, pkt.shdr.hdr.size);
+-			if (!ret)
+-				ret = iris_wait_for_session_response(inst, false);
+-
+-			iris_inst_change_sub_state(inst, IRIS_INST_SUB_LOAD_RESOURCES, 0);
+-
++			iris_hfi_gen1_session_unload(inst);
+ 			iris_helper_buffers_done(inst, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE,
+ 						 VB2_BUF_STATE_ERROR);
+ 			iris_helper_buffers_done(inst, V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
+diff --git a/drivers/media/platform/qcom/iris/iris_instance.h b/drivers/media/platform/qcom/iris/iris_instance.h
+index a770331d1..0c72c42e0 100644
+--- a/drivers/media/platform/qcom/iris/iris_instance.h
++++ b/drivers/media/platform/qcom/iris/iris_instance.h
+@@ -67,6 +67,7 @@ enum iris_fmt_type_cap {
+  * @metadata_idx: index for metadata buffer
+  * @codec: codec type
+  * @last_buffer_dequeued: a flag to indicate that last buffer is sent by driver
++ * @closing: the file is being closed: the queues stop for good
+  * @last_buf_ns: start time of received input buffer for current one second FPS window
+  * @frame_counter: input buffer counter for current one second FPS window
+  * @frame_rate: frame rate of current instance
+@@ -114,6 +115,7 @@ struct iris_inst {
+ 	u32				metadata_idx;
+ 	u32				codec;
+ 	bool				last_buffer_dequeued;
++	bool				closing;
+ 	u64				last_buf_ns;
+ 	u32				frame_counter;
+ 	u32				frame_rate;
+diff --git a/drivers/media/platform/qcom/iris/iris_vidc.c b/drivers/media/platform/qcom/iris/iris_vidc.c
+index fcbc60016..d099388d2 100644
+--- a/drivers/media/platform/qcom/iris/iris_vidc.c
++++ b/drivers/media/platform/qcom/iris/iris_vidc.c
+@@ -289,6 +289,7 @@ int iris_close(struct file *filp)
+ 	struct iris_inst *inst = iris_get_inst(filp);
+ 
+ 	v4l2_ctrl_handler_free(&inst->ctrl_handler);
++	inst->closing = true;
+ 	v4l2_m2m_ctx_release(inst->m2m_ctx);
+ 	v4l2_m2m_release(inst->m2m_dev);
+ 	mutex_lock(&inst->lock);
+-- 
+2.56.1
+

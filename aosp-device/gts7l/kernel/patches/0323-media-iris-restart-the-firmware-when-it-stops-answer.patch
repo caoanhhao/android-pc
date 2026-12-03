@@ -1,0 +1,59 @@
+From 15d4c237e8173beb4b6cd36209ca6dbdcca74e94 Mon Sep 17 00:00:00 2001
+From: caoanhhao <caoanhhao2@gmail.com>
+Date: Thu, 3 Dec 2026 08:35:59 +0700
+Subject: [PATCH] media: iris: restart the firmware when it stops answering
+
+Recovery only ran on a system error event. When the firmware hung without
+reporting one (seen on SM8250 after a flush it could not handle), every later
+command timed out: session opens failed ("session open failed"), runtime
+suspend found the core busy ("skip power collapse, wfi=0x1,
+idle=0x40000000") every two seconds, and hardware decode stayed dead until a
+reboot.
+
+Treat a session command that times out like a system error: mark the core and
+its instances as failed and schedule the system error handler, which reloads
+the firmware. Sessions that were already in error (they died with an earlier
+crash and their firmware session is gone) do not trigger another restart.
+
+Signed-off-by: caoanhhao <caoanhhao2@gmail.com>
+---
+ drivers/media/platform/qcom/iris/iris_utils.c | 22 +++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/drivers/media/platform/qcom/iris/iris_utils.c b/drivers/media/platform/qcom/iris/iris_utils.c
+index ba5c8dc12..3ce80a998 100644
+--- a/drivers/media/platform/qcom/iris/iris_utils.c
++++ b/drivers/media/platform/qcom/iris/iris_utils.c
+@@ -78,7 +78,29 @@ int iris_wait_for_session_response(struct iris_inst *inst, bool is_flush)
+ 	ret = wait_for_completion_timeout(done, msecs_to_jiffies(HW_RESPONSE_TIMEOUT_VALUE));
+ 	mutex_lock(&inst->lock);
+ 	if (!ret) {
++		struct iris_core *core = inst->core;
++		bool was_error = inst->state == IRIS_INST_ERROR;
++		struct iris_inst *instance;
++
+ 		iris_inst_change_state(inst, IRIS_INST_ERROR);
++		/* A session that died with an earlier firmware crash gets no answer either. */
++		if (was_error || core->state != IRIS_CORE_INIT)
++			return -ETIMEDOUT;
++
++		/*
++		 * The firmware stopped answering without reporting a system error. Nothing
++		 * else would restart it: every later session open times out and the core
++		 * never power-collapses. Recover as from a system error.
++		 */
++		dev_err(core->dev, "session %08x: no response from the firmware, restarting it\n",
++			inst->session_id);
++		core->state = IRIS_CORE_ERROR;
++		mutex_lock(&core->lock);
++		list_for_each_entry(instance, &core->instances, list)
++			iris_inst_change_state(instance, IRIS_INST_ERROR);
++		mutex_unlock(&core->lock);
++		schedule_delayed_work(&core->sys_error_handler, msecs_to_jiffies(10));
++
+ 		return -ETIMEDOUT;
+ 	}
+ 
+-- 
+2.56.1
+
