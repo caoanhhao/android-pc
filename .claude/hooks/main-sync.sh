@@ -6,8 +6,8 @@
 
 cd "${CLAUDE_PROJECT_DIR:-.}" 2>/dev/null || exit 0
 git rev-parse --git-dir >/dev/null 2>&1 || exit 0
-# Last line, whatever happened above: does the tablet run main (CLAUDE.md "Tablet")?
-trap '[[ -x tools/gts7l-main-update.sh ]] && timeout 10 tools/gts7l-main-update.sh --check 2>/dev/null' EXIT
+# Last lines, whatever happened above: branch, running builds/VMs, disk, tablet, aosp/ tree.
+trap '[[ -x tools/dev.sh ]] && timeout 20 tools/dev.sh status 2>&1' EXIT
 
 timeout 20 git fetch -q origin main 2>/dev/null ||
   echo "main-sync: git fetch origin main failed (offline?); using the last fetched origin/main"

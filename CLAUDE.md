@@ -2,34 +2,31 @@
 
 Plan: `PLAN.md` (AOSP 17 on a real x86_64 PC, Rust HALs).
 
-## Rules: use `tools/dev.sh`
+## Rules: `tools/dev.sh`, enforced by hooks
 
-Git, build, VM, USB-stick, tablet and release rules are commands in `tools/dev.sh`
-(`tools/dev.sh help`). Use it instead of calling the underlying scripts or `m` by hand; a
-refusal from it is the rule, so follow what it says. The host hangs or loses data otherwise
-(degraded i7-13700K, docs/aosp-build.md "Flaky host").
+Builds, VMs, the USB stick, the tablet and releases go through `tools/dev.sh`
+(`tools/dev.sh help`); the host hangs or loses data otherwise (degraded i7-13700K,
+docs/aosp-build.md "Flaky host"). Hooks in `.claude/settings.json` enforce it:
 
-| When | Run |
-|---|---|
-| Session start, before any build | `tools/dev.sh status`, `tools/dev.sh sync` |
-| Any build (one at a time, E-cores, `-j8` max) | `tools/dev.sh build CMD...`, PC images: `tools/dev.sh aosp [STEP...]` |
-| Before a commit | `tools/dev.sh check` (e-mails in the diff, untracked files, aosp/ patches not in git) |
-| Merge into main | `tools/dev.sh merge` in the background; done only at `booted: build ... (main <sha>)`, report that line or the error |
-| Leaving a branch unmerged | `tools/dev.sh end` |
-| Test build on the tablet | `tools/dev.sh tablet test` |
-| QEMU | `tools/dev.sh vm` (one VM at a time across sessions; quit it when the test is done) |
-| USB stick update | `tools/dev.sh usb NEW.img` typed in the Terminal panel (`run_in_terminal`), no `sudo`; the user enters the password; report `Read back and compared: OK` or the error |
-| GitHub release | `tools/dev.sh release [STEP]`; `pack` in the Terminal panel (sudo); the draft is the user's to publish |
+- Session start (`main-sync.sh`): merges main, prints `tools/dev.sh status`.
+- Every Bash / Terminal-panel command (`guard.sh`) is denied, with the command to use instead,
+  when it builds outside `tools/dev.sh` (`m`, `limited-build.sh`, `aosp17-build.sh`,
+  `gts7l-*.sh` builds and flashes), uses `-j` over 8, a bare `-j` or the P-cores 0-7, starts a
+  VM directly, updates or `dd`s the USB stick, starts Waydroid without the container guard or
+  enables its service, publishes a release, or runs `sudo` in Bash. A commit whose diff adds an
+  e-mail address other than caoanhhao2@gmail.com asks the user.
 
-Also:
+What the hooks cannot check:
 
-- **aosp/ is shared by all sessions:** a change there is a patch in `tools/patches/` with its
-  line in `tools/patches/aosp17-projects.tsv`, in the same commit. Kernel, firmware, Mesa and
-  recovery come only from their `tools/gts7l-*.sh`. The tablet always runs main (docs/gts7l.md
-  §36); if your merge breaks it, fix main now.
-- **Never start Waydroid** (`session start`, `show-full-ui`, container service, `init`) without
-  the user's OK for that run: an AOSP 17 container shut down host `/` twice
-  (docs/waydroid-aosp17.md). `waydroid-container.service` stays disabled.
-- **USB stick:** never a whole-image `dd` or anything that wipes userdata. If an in-place update
-  is impossible (layout/AVB key change, lower patch level), stop and explain first.
-- **Other sessions' work:** never stop another session's VM or build, never revert its patches.
+- Before a commit: `tools/dev.sh check`. Merge into main only with `tools/dev.sh merge`, run in
+  the background; it is done only at `booted: build ... (main <sha>)`: report that line or the
+  error, and if your merge broke the tablet, fix main now. Leaving a branch unmerged:
+  `tools/dev.sh end`.
+- `aosp/` is shared: a change there is a patch in `tools/patches/` plus its line in
+  `tools/patches/aosp17-projects.tsv`, in the same commit. Never stop another session's VM or
+  build, never revert its patches.
+- `tools/dev.sh usb` and `tools/dev.sh release pack` ask for the sudo password: type them in the
+  Terminal panel (`run_in_terminal`), the user enters it; read the tab to the end. For the stick,
+  report `Read back and compared: OK` or the error; if an in-place update is impossible (layout or
+  AVB key change, lower patch level), stop and explain first.
+- Start Waydroid only for AOSP 17 work the user asked for (docs/waydroid-aosp17.md).
