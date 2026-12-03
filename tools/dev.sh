@@ -222,19 +222,32 @@ release() {
             say "$rel/$name.tar.xz; INSTALL-gts7l.md is still written by hand" ;;
         upload)
             [[ -f $rel/SHA256SUMS ]] && (cd "$rel" && sha256sum -c --quiet SHA256SUMS) || die "$rel incomplete"
-            # A draft creates no tag, and INSTALL-gts7l.md clones the tag: push it now.
-            local head; head=$(g rev-parse HEAD)
-            if [[ -z $(g ls-remote --tags origin "refs/tags/$tag") ]]; then
-                g tag -f "$tag" "$head" && g push -q origin "refs/tags/$tag"
+            local head remote draft built; head=$(g rev-parse HEAD)
+            built=$(sed -n 's/.*Source: commit \([0-9a-f]\{7,\}\).*/\1/p' "$rel/NOTES.md" | head -n1)
+            [[ -n $built ]] && g cat-file -e "$built^{commit}" 2>/dev/null || die "$rel/NOTES.md names no commit of this repository"
+            [[ $head == "$built"* ]] || docs_only "$built" HEAD || die "$rel was packaged at $built, HEAD has changes since: release package again"
+            draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+            [[ $draft != false ]] || die "$tag is published: a published release keeps its tag and files; use another RELEASE_DATE"
+            # A draft creates no tag, and INSTALL-gts7l.md clones the tag: the tag is HEAD.
+            remote=$(g ls-remote --tags origin "refs/tags/$tag" | cut -f1)
+            if [[ $remote != "$head" ]]; then
+                g tag -f "$tag" "$head" >/dev/null && g push -q -f origin "refs/tags/$tag"
                 say "tag $tag pushed at $(g rev-parse --short "$head")"
-            elif [[ $(g ls-remote --tags origin "refs/tags/$tag" | cut -f1) != "$head" ]]; then
-                die "tag $tag on origin is not HEAD: a published release keeps its tag; use another RELEASE_DATE"
             fi
-            if gh release view "$tag" >/dev/null 2>&1; then
-                gh release upload "$tag" --clobber "$rel"/*
-            else
+            if [[ $draft == none ]]; then
                 gh release create "$tag" --draft --verify-tag \
                     --title "android-pc $tag" --notes-file "$rel/NOTES.md" "$rel"/*
+            else
+                # Upload only what changed (GitHub keeps each asset's sha256), drop stale assets.
+                local have f n=0; have=$(gh release view "$tag" --json assets --jq '.assets[] | "\(.digest | sub("^sha256:"; ""))  \(.name)"')
+                for f in $(ls "$rel"); do
+                    grep -qxF "$(cd "$rel" && sha256sum -- "$f")" <<<"$have" && continue
+                    gh release upload "$tag" --clobber "$rel/$f"; say "uploaded $f"; n=$((n + 1))
+                done
+                for f in $(awk '{print $2}' <<<"$have"); do
+                    [[ -e $rel/$f ]] || { gh release delete-asset "$tag" "$f" -y; say "deleted stale asset $f"; }
+                done
+                say "$n files uploaded, the rest unchanged"
             fi
             say "draft $tag: $(gh release view "$tag" --json url --jq .url); the user publishes it" ;;
         all) local s; for s in build usb pack package gts7l upload; do say "release: $s"; release "$s"; done ;;
