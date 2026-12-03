@@ -35,7 +35,7 @@ Test builds may lack things; main may not. docs/gts7l.md §36.
   4. Run `tools/gts7l-main-update.sh` (background, long). It builds main's HEAD from
      `out/gts7l/main-src` (never a session worktree), rebuilds kernel/firmware/Mesa/recovery
      whose sources changed, applies main's missing aosp/ patches, flashes with `--keep-data`
-     once the screen is off, and checks the boot. The merge is done only at
+     right away (screen on or off), and checks the boot. The merge is done only at
      `booted: build ... (main <sha>)`; report that line or the error. If your merge broke it,
      fix it on main now; never leave the tablet on an older main. A run that waited for
      another stops when the tablet already has your commit.

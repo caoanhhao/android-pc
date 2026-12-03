@@ -11,8 +11,8 @@
 #                                            build: exit 0 when the tablet runs main's HEAD
 #                                            (or an earlier main whose later commits change only
 #                                            docs), 1 otherwise
-# Options: --now flashes even while the tablet's screen is on (default: wait for it to go off,
-# up to GTS7L_IDLE_WAIT s, 4 h); --force builds and flashes even when the tablet is on main.
+# Options: --force builds and flashes even when the tablet is on main. Flashing starts right away,
+# screen on or off (--now is still accepted and does nothing).
 #
 # Builds from out/gts7l/main-src, a detached worktree of the main checkout at main's HEAD (never
 # a session's worktree). One run at a time (out/.gts7l-main.lock); a run that waited for another
@@ -30,12 +30,12 @@ IP=172.16.42.1
 die() { echo "gts7l-main-update: $*" >&2; exit 1; }
 log() { echo "gts7l-main-update: $*"; }
 
-MODE=update NOW= FORCE=
+MODE=update FORCE=
 for a in "$@"; do
     case $a in
         --check) MODE=check ;; --restore) MODE=restore ;; --build-only) MODE=build ;;
-        --now) NOW=1 ;; --force) FORCE=1 ;;
-        *) die "usage: $0 [--check|--restore|--build-only] [--now] [--force]" ;;
+        --now) ;; --force) FORCE=1 ;;
+        *) die "usage: $0 [--check|--restore|--build-only] [--force]" ;;
     esac
 done
 
@@ -78,14 +78,6 @@ flash() {
     if ! ping -c1 -W2 "$IP" >/dev/null 2>&1; then
         [[ $(adb -d get-state 2>/dev/null) == device ]] ||
             die "tablet not reachable (no adb over USB, no bring-up shell on $IP): connect it, then tools/gts7l-main-update.sh --restore"
-        if [[ -z $NOW ]]; then
-            for (( t = 0; ; t += 60 )); do
-                adb -d shell dumpsys power 2>/dev/null | grep -q 'mWakefulness=Awake' || break
-                (( t < ${GTS7L_IDLE_WAIT:-14400} )) || die "the tablet's screen stayed on for $((t / 60)) min; images wait in $dir: --restore later, or --now"
-                (( t % 1800 )) || log "the tablet is in use (screen on); flashing once it goes off"
-                sleep 60
-            done
-        fi
         log "rebooting the tablet into the bring-up shell"
         adb -d reboot recovery
         for (( t = 0; t < 240; t += 5 )); do ping -c1 -W2 "$IP" >/dev/null 2>&1 && break; sleep 5; done
