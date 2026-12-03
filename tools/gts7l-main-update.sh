@@ -39,8 +39,8 @@ for a in "$@"; do
     esac
 done
 
-# Only docs, notes and Claude settings: no image is built from these.
-docs_only() { ! git -C "$MAIN" diff --name-only "$1" "$2" | grep -qvE '^docs/|\.md$|^\.claude/'; }
+# Only docs, notes, Claude settings and the dev/release wrappers: no image is built from these.
+docs_only() { ! git -C "$MAIN" diff --name-only "$1" "$2" | grep -qvE '^docs/|\.md$|^\.claude/|^tools/(dev|make-release|gts7l-main-update)\.sh$'; }
 
 # Prints the tablet's state; returns 0 when it runs main commit $1.
 tablet_on() {
