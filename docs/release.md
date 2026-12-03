@@ -50,6 +50,8 @@ computer to take the two extras from Google's images.
 
 ## Making a release
 
+`tools/dev.sh release` runs the steps below in order (`tools/dev.sh release STEP` runs one).
+
 1. Commit the change set; no other build running (`pgrep -x soong_ui`).
 2. Build with a fresh build number (`tools/aosp17-build.sh` sets one), never lowering the
    security patch level or the AVB rollback index.
