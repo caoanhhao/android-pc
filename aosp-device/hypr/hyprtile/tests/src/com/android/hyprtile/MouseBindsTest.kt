@@ -90,13 +90,12 @@ class MouseBindsTest {
     }
 
     @Test
-    fun defaultsWithoutABindList() {
-        val d = MouseBinds.fromBindList(null, alt)
-        assertEquals(MouseBind.DRAG, d.match(alt, MouseInput.LEFT)?.dispatcher)
-        assertEquals(MouseBind.RESIZE, d.match(alt, MouseInput.RIGHT)?.dispatcher)
-        assertEquals("togglefloating", d.match(alt, MouseInput.MIDDLE)?.dispatcher)
+    fun noBindsWithoutABindList() {
+        // The defaults are Lua binds (hyprlua's shell-defaults.lua): nothing is hard-coded here.
+        val d = MouseBinds.fromBindList(null)
+        assertNull(d.match(alt, MouseInput.LEFT))
         assertEquals("", d.wheelFilter())
-        val lua = MouseBinds.fromBindList(listOf(parseBind("ALT, MOUSE_DOWN, workspace, e+1"), parseBind("ALT, Q, killactive")), alt)
+        val lua = MouseBinds.fromBindList(listOf(parseBind("ALT, MOUSE_DOWN, workspace, e+1"), parseBind("ALT, Q, killactive")))
         assertEquals(1, lua.binds.size)
         assertNull(lua.match(alt, MouseInput.LEFT))
     }

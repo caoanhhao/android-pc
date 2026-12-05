@@ -11,7 +11,7 @@ clear error. The bar (`hl.bar`, `hl.bar_module`) is this shell's own.
 | | |
 |---|---|
 | File | `Documents/hypr/init.lua` on the shared storage: `/sdcard/Documents/hypr/init.lua` (`/storage/emulated/0/...`), reachable from any file manager, text editor, `adb push` or MTP |
-| First run | when init.lua is missing, HyprLauncher writes the default configuration there: `init.lua` and the `binds.lua` it requires (the user's tuned Waydroid configuration, 2026-11-25: ALT as `main_mod`, the host-style binds below, 20 workspaces, the ALT + Tab switcher). A file already there is never overwritten; delete init.lua (and binds.lua) to get the defaults back |
+| First run | when init.lua is missing, HyprLauncher writes the default configuration there: `init.lua` and the `binds.lua` it requires (the user's tuned Waydroid configuration, 2026-11-25: the host-style binds below on `$mainMod`, the device's main modifier, 20 workspaces, the ALT + Tab switcher). A file already there is never overwritten, except one still byte for byte a default an earlier build wrote (never edited, `hyprlua/res/.../old-defaults.txt`): it becomes the current default and the old one is kept as `init.lua.bak` / `binds.lua.bak`. Delete init.lua (and binds.lua) to get the defaults back |
 | Split files | `require("name")` reads `name.lua` next to init.lua; `require("config.binds")` reads `config/binds.lua`. A module runs once; its return value is cached. Names are letters, digits, `_`, `-` and dots, never `..` or `/` |
 | Reload | on save (FileObserver on the directory and its sub-directories, plus a modification-time check every 3 s for writes that bypass the FUSE mount); 300 ms after the last write, so an editor's several writes give one reload |
 | Errors | a syntax or runtime error, a bad value or an unknown option: the new file is not used, the last good configuration stays, and a red strip under the bar shows `init.lua: config error` and the message with its line (`init.lua:12: general.gaps_in: expected a whole number, got 'wide'`), until a save loads again. Errors in event hooks, Lua binds and timers show as notifications |
@@ -109,7 +109,7 @@ is `general.col.active_border`). `hl.get_config("general.gaps_in")` reads one ba
 | `binds.scroll_event_delay` | 0..2000 | 300 | ms between two firings of a wheel bind (not `repeating` ones) |
 | `binds.workspace_back_and_forth` | bool, 0..2 | 0 | switching to the active workspace goes to the previous one (2: the previous one on this display) |
 | `binds.allow_workspace_cycles` | bool | false | accepted; as in Hyprland 0.57's most-recently-used workspace history it changes nothing |
-| `shell.main_mod` | modifiers | `ALT` | modifier of the default binds, and of the mouse binds unless `mouse:` binds say otherwise. SUPER belongs to the host's compositor under Waydroid |
+| `shell.main_mod` | modifiers | the device's: `ALT` on Waydroid, `SUPER` on the tablet and the PC | what `$mainMod` stands for in every bind (the defaults, the shipped binds.lua, yours). Settings > Desktop's choice wins over it; see "System shortcuts" |
 | `shell.default_binds` | bool | true | install Hyprland's example binds on `main_mod` (below) |
 | `shell.terminal` | package | none | `main_mod + Q` starts it (AOSP has no terminal) |
 | `shell.file_manager` | package | `com.android.documentsui` | `main_mod + E` |
@@ -172,10 +172,117 @@ Defaults (Hyprland's example configuration, but a slide for workspaces):
 `workspaces 2.5 easeOutQuint slide`, `specialWorkspace 3 easeOutQuint slidevert`, `layers 3.81 easeOutQuint slide`, `layersIn 4
 easeOutQuint`, `layersOut 1.5 linear` (Hyprland's example fades layers; the bar slides here).
 
+## System shortcuts
+
+Every keyboard shortcut of the desktop shell is a Lua bind, so each one can be changed in
+init.lua; Kotlin holds no key combination of its own (2026-12). Three places make them:
+
+- `hyprlua/res/.../shell-defaults.lua`, built into HyprLauncher: Hyprland's example binds
+  (`shell.default_binds`). It runs after init.lua and the Settings values, and its binds sit
+  under every other bind.
+- The shipped `init.lua` and `binds.lua` (`default-init.lua`, `default-binds.lua`), copied next
+  to init.lua on first run: the mouse drag and resize binds and the host-style binds.
+- Your own files: a bind on the same keys replaces any of the above, `hl.unbind` removes one.
+
+### The main modifier
+
+`$mainMod` (also `$mod`, any case) in a bind's keys stands for `shell.main_mod`, and is added
+when the configuration is built, so the bind follows the modifier wherever and whenever it is
+set. The shipped files start with `local mainMod = "$mainMod"`, so `mainMod .. " + Q"` works as
+before. `shell.main_mod` comes from, first match wins:
+
+1. **Settings > Desktop**, "Main modifier key" (`hypr_shell_main_mod`), when set. As for every
+   setting there, the device's own choice wins over the file, and **Reset to init.lua** hands
+   it back. This order (Settings over Lua) is the one all Desktop settings follow; turning it
+   around for this one option would make the setting look broken whenever init.lua sets it.
+2. **init.lua**: `hl.config({ shell = { main_mod = "SUPER" } })`. `main_mod = "$mainMod"` means
+   unset.
+3. **The device**: `ALT` on Waydroid (`ro.boot.android_pc.waydroid=1`), where the host's
+   compositor takes SUPER before Android sees it; `SUPER` on the Galaxy Tab S7 and the PC
+   (hyprtile's `deviceMainMod`).
+
+`hl.get_config("shell.main_mod")` answers the result for init.lua. A file that writes a literal
+modifier (earlier defaults had `local mainMod = "ALT"` and `main_mod = mainMod`) keeps exactly
+those keys on every device; an unedited copy of such a default is replaced at start (see
+"Where the file is").
+
+### SUPER and AOSP's META shortcuts
+
+AOSP keeps many META keys for itself: system shortcuts (`META + H` home, `META + L` lock,
+`META + N` notifications, ...), app bookmarks (`META + B` browser, `META + E` email, ...) and
+the desktop gestures (`META + [`, `]`, `=`, `-`). With SUPER as the main modifier the shell's
+binds win over them: `tools/patches/aosp17-input-hypr-meta-binds.patch` lets InputManager
+install the shell's binds (custom gestures of a private type) on those keys, and matches them
+before AOSP's own shortcuts and before a window that captures keys. Only `ALT + Tab`,
+`ALT + SHIFT + Tab`, `CTRL + Space`, `CTRL + SHIFT + Space`, `CTRL + ALT + Z`,
+`CTRL + A/C/V/X/Z/Y` and `SHIFT + LANGUAGE_SWITCH` stay AOSP's. To keep one of AOSP's
+shortcuts instead, leave its keys unbound: `hl.unbind("$mainMod + L")` gives `SUPER + L` back
+to the lock screen. A META key no bind uses does what AOSP does.
+
+### Inventory
+
+"Before" is where the key was defined until 2026-12; "now" is where it lives.
+
+| Keys (`$mod` = `shell.main_mod`) | Action | Before | Now |
+|---|---|---|---|
+| `$mod + 1..9`, `0` | workspace 1-10 | hyprtile `defaultBinds()` (Kotlin), and HyprKeybinds' own copy on `persist.hypr.mod` without Lua | `shell-defaults.lua` |
+| `$mod + SHIFT + 1..9`, `0` | move the window to workspace 1-10 | same | `shell-defaults.lua` |
+| `$mod + arrows` / `+ SHIFT + arrows` | move focus / move the window | same | `shell-defaults.lua` |
+| `$mod + C`, `+ V`, `+ J` | close, float toggle, toggle split | same | `shell-defaults.lua` |
+| `$mod + F` / `+ SHIFT + F` | maximize / fullscreen | same | `shell-defaults.lua` |
+| `$mod + E` | `shell.file_manager` | same | `shell-defaults.lua` (reads the option) |
+| `$mod + Q` | `shell.terminal`, when set | same, plus `persist.hypr.terminal` | `shell-defaults.lua` (reads the option) |
+| `$mod + D`, `+ Space` / `+ grave` | launcher / overview | same | `shell-defaults.lua` |
+| `$mod + Tab` | the window focused before | same | `shell-defaults.lua`; HyprLauncher runs it for `SUPER + Tab` (InputManager's recents gesture) |
+| `$mod + mouse:272` / `273` / `274` | drag / resize / float the window under the pointer | hyprtile `defaultMouseBinds()`; HyprMouse fell back to `persist.hypr.mod` | `shell-defaults.lua` and the shipped init.lua (272, 273) |
+| any, `persist.hypr.bind.1..32` | extra binds without Lua | HyprKeybinds | removed: `hl.bind` in init.lua |
+| `$mod + Q`, `+ F`, `+ SHIFT + F`, `+ Space`, `+ CTRL + Space`, `+ CTRL + SHIFT + F` | close, fullscreen, maximize, float, pin, fill and pin | shipped binds.lua, literal `ALT` | binds.lua on `$mainMod` |
+| `$mod + S` / `+ CTRL + S` | special workspace toggle / window into it | same | binds.lua on `$mainMod` |
+| `$mod + Return`, `+ W`, `+ E`, `+ P`, `+ SHIFT + C`, `+ KP_Enter`, `+ CTRL + KP_Enter` | Termux, Chromium, Files, HyprTop, calculator, Termux (floating) | same | binds.lua on `$mainMod` |
+| `$mod + L`, `+ R`, `+ D` | notifications, quick settings, launcher | same | binds.lua on `$mainMod` |
+| `$mod + B`, `+ SHIFT + B` | bar toggle, bar reload | same | binds.lua on `$mainMod` |
+| `$mod + arrows / h n c t`, `+ CTRL + ...`, `+ SHIFT + arrows` | focus, move, resize | same | binds.lua on `$mainMod` |
+| `$mod + Tab`, `+ SHIFT + grave` | window focused before, previous workspace | same | binds.lua on `$mainMod` |
+| `$mod + 1..0`, `+ KP_End..KP_Insert`, with `CTRL` / `SHIFT` | workspaces 1-20, move and follow, move silently | same | binds.lua on `$mainMod` |
+| `$mod + SHIFT + equal / minus / wheel / mouse:274` | zoom in, out, reset | same | binds.lua on `$mainMod` |
+| `$mod + SHIFT + V`, `+ SHIFT + T`, `+ SHIFT + S`, `+ CTRL + SHIFT + S`, `+ SHIFT + Escape`, `+ Escape` | clipboard history, translate, screenshot area / full, lock, user switcher | same | binds.lua on `$mainMod` |
+| `$mod + F12 / F11 / F3 / F2`, `+ CTRL + SHIFT + P`, `+ CTRL + P`, `+ SHIFT + P`, `+ SHIFT + Space`, `+ SHIFT + Q`, `+ SHIFT + R`, `+ SHIFT + W`, `+ CTRL + SHIFT + W` | volume, brightness, displays, input method, force-stop, reload, wallpaper | same | binds.lua on `$mainMod` |
+| `$mod + wheel` | next / previous workspace | same | binds.lua on `$mainMod` |
+| `ALT + Tab`, `ALT + SHIFT + Tab` | the switcher, `shell.alt_tab` (E4) | InputManager's recents gesture, HyprLauncher `AltTabSwitcher` | unchanged: InputManager fixes these keys on ALT; `shell.alt_tab` and the `ALT + Tab` bind (`"bind"`) configure them |
+| `SUPER + Tab` | the `SUPER + Tab` bind, else the overview | InputManager's recents gesture, HyprLauncher `Desktop` (fell back to the Kotlin defaults) | the Lua bind list only (the last good one before init.lua loads) |
+| `SUPER` alone, the all-apps key | launcher toggle | InputManager's ALL_APPS gesture, HyprLauncher `Desktop` | unchanged (an AOSP gesture, not a bind) |
+| `META + [` / `]`, `META + =`, `CTRL + META + [` / `]` | AOSP's desktop gestures, run as `movewindow l/r`, `fullscreen 1`, `workspace e-1/e+1` (`META + -`, `CTRL + META + W`, `CTRL + META + D` go to Shell's own handler) | HyprKeybinds (`SHELL_TYPES`) | unchanged; a bind on the same keys wins (the META patch) |
+| other AOSP META shortcuts, bookmarks | AOSP's | InputGestureManager, AppLaunchShortcutManager | AOSP's unless a bind takes the keys |
+| `gesture:*` | touch gestures (edges, swipes, pinch, double tap) | hyprtile `defaultTouchBinds()` | unchanged (not keys): defaults in Kotlin, `hl.bind("gesture:...")` overrides |
+| Settings > Desktop, "Main modifier key" | `hypr_shell_main_mod` | over init.lua's `shell.main_mod`, ALT by default | over init.lua's, the device's by default; moves every `$mainMod` bind |
+
+Keys inside the shell's own windows stay local (they act only while that window has the
+focus, as an app's keys do) and are not configurable:
+
+| Window | Keys |
+|---|---|
+| Launcher (`AppLauncher`) | `Escape` close, `up`/`down`, `Tab`/`SHIFT + Tab`, `Prior`/`Next` (8 rows), `Return` start; typing searches |
+| Overview (`Overview`) | `Escape`, `grave`, BACK close; arrows and `Tab` step; `Return`/`Space` pick; `1..9`, `0` switch workspace |
+| ALT + Tab switcher (`AltTabSwitcher`, while ALT is held) | `Tab`/`SHIFT + Tab`, `grave`, `left`/`right` step; `Escape` cancel; `Return` or releasing ALT focus |
+| Clipboard history (`HyprClipboard`) | `Escape`, `up`/`down`/`Tab`, `Prior`/`Next`, `Return` paste, `SHIFT + Return` copy, `Delete` remove, `CTRL + Delete` clear, `BackSpace`; typing filters |
+| HyprTop (`TopView`) | `up`/`k`, `down`/`j`, `Prior`/`Next`, `Home`/`End`; `c` `m` `p` `n` sort, `r` reverse, `f` force-stop, `q`/`Escape` quit |
+
+Not shortcuts, keys the shell sends: `CTRL + C` / `CTRL + V` (clipboard history's copy and
+paste), the volume, brightness, media and language-switch keys (`HostActions`), BACK
+(`HyprTileController`, the side edges).
+
+### Before a configuration loads
+
+SystemUI installs nothing until HyprLauncher sends a configuration. HyprLauncher sends the last
+good one (kept in device-protected storage) as soon as it starts, before the user unlocks; on
+the very first boot it builds one from the bundled init.lua, binds.lua and shell-defaults.lua.
+A file with an error keeps the last good configuration in force. So the binds before unlock and
+after a Lua error are the last ones that loaded, never a second hard-coded set.
+
 ## Binds
 
 ```lua
-local mainMod = "ALT"
+local mainMod = "$mainMod"   -- shell.main_mod (ALT on Waydroid, SUPER on the tablet)
 hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd("com.termux"))
 hl.bind(mainMod .. " + SHIFT + 3", hl.dsp.window.move({ workspace = 3 }))
 hl.bind(mainMod .. " + B", function() hl.notify("hello") end)   -- a Lua function
@@ -207,16 +314,15 @@ hl.bind(mainMod .. " + mouse:273", hl.dsp.window.resize(), { mouse = true })
   `non_consuming`, ... warn (InputManager's key gestures fire once, on the first press), as
   `repeating` does on gesture binds.
 - Binds are InputManager custom key gestures (docs/hypr-desktop.md, "Keybinds without a
-  framework patch"): keys that a user shortcut or AOSP (all META shortcuts) already
-  uses are skipped with a log line in SystemUI (`HyprKeybinds`). `ALT + Tab`, `ALT + SHIFT +
+  framework patch"); they win over AOSP's META shortcuts ("System shortcuts" above). Keys a
+  user shortcut of Settings already uses, or that AOSP keeps from every custom gesture, are
+  skipped with a log line in SystemUI (`HyprKeybinds`). `ALT + Tab`, `ALT + SHIFT +
   Tab` and `SUPER + Tab` are InputManager's recents gestures, handled in HyprLauncher: `ALT +
   Tab` belongs to `shell.alt_tab` (E4, "ALT + Tab" below), and a bind on it runs only with
   `alt_tab = "bind"`; a bind on `SUPER + Tab` runs when Tab goes down (E3, docs/hypr-desktop.md,
-  "ALT + Tab"). With `main_mod = "SUPER"`
-  five default binds hit AOSP's own META shortcuts and are skipped: `SUPER + E` (email),
-  `+ C` (calendar), `+ F` (files) are AOSP's app bookmarks, `+ SPACE` the assistant and
-  `+ left` BACK; bind those dispatchers to other keys (below, "Waydroid and the host's SUPER
-  key"). D5 saw `ALT + S` minimize a window on Waydroid; in D7 it did nothing without a game
+  "ALT + Tab"). With `main_mod = "SUPER"` the defaults on AOSP's META keys (`SUPER + E`,
+  `+ C`, `+ F` bookmarks, `+ SPACE` the assistant, `+ left` BACK) used to be skipped; since
+  `aosp17-input-hypr-meta-binds.patch` they win. D5 saw `ALT + S` minimize a window on Waydroid; in D7 it did nothing without a game
   pad passed into the container, so it was the pad (docs/hypr-desktop.md, D7). `ALT + S` is
   the special workspace's toggle in the host-style binds (E5).
 - Mouse binds (E6, next section): `mouse:272`..`mouse:276` and the wheel, `mouse_up`,
@@ -261,7 +367,8 @@ hl.config({ binds = { pass_mouse_when_bound = false, scroll_event_delay = 300 } 
   `+ mouse:274` float, the binds of Hyprland's example configuration; `hl.unbind` frees them.
 - Other options (`release`, `locked`, ...) warn and are ignored.
 
-Default binds (`shell.default_binds`, `$mod` = `shell.main_mod`):
+Default binds (`shell.default_binds`, `hyprlua/res/.../shell-defaults.lua`, `$mod` =
+`shell.main_mod`):
 
 | Keys | Dispatcher |
 |---|---|
@@ -309,7 +416,8 @@ With `shell.default_binds` the default touch gestures are bound too (next sectio
 
 ## Waydroid and the host's SUPER key
 
-Under Waydroid the host's compositor sees every key first. With the default `main_mod = "ALT"`
+Under Waydroid the host's compositor sees every key first, so there the device's default
+`main_mod` is ALT and SUPER stays with the host. With `main_mod = "ALT"`
 the binds reach Android, except what the host binds itself: on this host's Hyprland that is
 `ALT + TAB` (window cycling), `ALT + F2`/`F3`/`F11`/`F12` and `CTRL + ALT + P`
 (`hyprctl binds`), so in the Waydroid window `ALT + Tab` (by default the switcher) does
@@ -317,15 +425,8 @@ not reach Android; it was tested with injected keys inside the container. To use
 the Waydroid window has focus:
 
 ```lua
--- init.lua (Android)
-local mainMod = "SUPER"
-hl.config({ shell = { main_mod = mainMod } })
--- the defaults AOSP keeps for itself (E, C, F, SPACE, left), on other keys:
-hl.bind(mainMod .. " + W", hl.dsp.window.close())
-hl.bind(mainMod .. " + R", hl.dsp.launcher())
-hl.bind(mainMod .. " + Z", hl.dsp.window.fullscreen({ mode = "maximized" }))
-hl.bind(mainMod .. " + O", hl.dsp.exec_cmd("com.android.documentsui"))
-hl.bind(mainMod .. " + comma", hl.dsp.focus({ direction = "left" }))
+-- init.lua (Android): every $mainMod bind moves to SUPER
+hl.config({ shell = { main_mod = "SUPER" } })
 ```
 
 On the host, a submap with no binds but its own way out, entered whenever the Waydroid window
@@ -356,18 +457,19 @@ window class is `Waydroid` (`hyprctl clients`; its multi-window mode uses one cl
 instead). Checked: `hl.define_submap` with a bind inside loads through `hyprctl eval` on
 Hyprland 0.57.2 and the bind lists under its submap; on the Android side this init.lua loads
 with 35 binds installed (the five defaults skipped), and `META + 2`, `META + comma` and
-`META + W` switch workspace, move focus and close.
+`META + W` switch workspace, move focus and close (that check predates the META patch).
 
-SUPER keys AOSP keeps (system shortcuts and app bookmarks, checked by binding every key on
-Waydroid): `A B C E F H I L M N P Q S U`, `Tab`, `Return`, `Escape`, `slash`, `space` and
-`left`. Free: `D G J K O R T V W X Y Z`, digits, `grave`, `comma`, `period`, `right`, `up`,
-`down`; with SHIFT the ones tried were free (`SUPER + SHIFT + Q`, `+ S`, `+ 1`, `+ left`),
-with CTRL `SUPER + CTRL + left` is AOSP's (split-screen navigation).
+SUPER keys AOSP keeps for its own shortcuts (system shortcuts and app bookmarks, checked by
+binding every key on Waydroid before the META patch): `A B C E F H I L M N P Q S U`, `Tab`,
+`Return`, `Escape`, `slash`, `space` and `left`; with CTRL `SUPER + CTRL + left`
+(split-screen navigation). Since `aosp17-input-hypr-meta-binds.patch` a bind on any of them
+wins (`SUPER + Tab` stays the recents gesture, run by HyprLauncher); unbound, they stay AOSP's.
 
 ## Example: binds modelled on a host Hyprland configuration
 
 `docs/examples/hypr-binds.lua` carries a desktop Hyprland configuration's binds over with
-`main_mod` kept at ALT: the host's `SUPER` binds are on `ALT`. Copy it next to init.lua as
+`main_mod` kept at ALT: the host's `SUPER` binds are on `ALT`. The shipped copy
+(`default-binds.lua`) uses `$mainMod` instead, so on the tablet the `ALT` below reads `SUPER`. Copy it next to init.lua as
 `binds.lua` and add `require("binds")` at the end of init.lua. The user's own copy of it
 (as tuned on Waydroid) is the shipped default: `hyprlua/res/.../default-binds.lua`, written
 next to the default init.lua on first run.
@@ -773,7 +875,7 @@ missing `hl.*` is an error at the line that uses it.
 
 ```lua
 -- /sdcard/Documents/hypr/init.lua
-local mainMod = "ALT"
+local mainMod = "$mainMod" -- shell.main_mod: the device's (ALT on Waydroid, SUPER on the tablet)
 local terminal = "com.termux"
 
 hl.config({
@@ -786,7 +888,7 @@ hl.config({
     },
     decoration = { rounding = 12, inactive_opacity = 0.92 },
     dwindle = { preserve_split = true },
-    shell = { main_mod = mainMod, terminal = terminal },
+    shell = { terminal = terminal },
 })
 
 hl.curve("snappy", { type = "bezier", points = { {0.05, 0.9}, {0.1, 1.05} } })

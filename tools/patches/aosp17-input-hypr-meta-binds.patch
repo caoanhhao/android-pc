@@ -1,0 +1,102 @@
+diff --git a/services/core/java/com/android/server/input/KeyGestureController.java b/services/core/java/com/android/server/input/KeyGestureController.java
+--- a/services/core/java/com/android/server/input/KeyGestureController.java
++++ b/services/core/java/com/android/server/input/KeyGestureController.java
+@@ -695,6 +695,48 @@
+                 null, null, null) == PERMISSION_GRANTED;
+     }
+ 
++    /**
++     * android-pc: fires the custom gesture of a private type (the desktop shell's binds, never an
++     * app launch or a Settings shortcut) on the keys of [event], and the release of a key whose
++     * press fired one (HYPR_FLAG_KEY_RELEASE). The key repeats of such a key are consumed: the
++     * shell repeats its binds itself. Returns whether the event was the shell's.
++     */
++    private boolean interceptHyprBind(@Nullable IBinder focusedToken, @NonNull KeyEvent event) {
++        final int keyCode = event.getKeyCode();
++        final int deviceId = event.getDeviceId();
++        final int displayId = event.getDisplayId();
++        final int metaState = event.getMetaState() & SHORTCUT_META_MASK;
++        final long held = hyprHeldKey(deviceId, keyCode);
++        if (event.getAction() != KeyEvent.ACTION_DOWN) {
++            final Integer type = mHyprHeldGestures.remove(held);
++            if (type == null) {
++                return false;
++            }
++            handleKeyGesture(deviceId, new int[]{keyCode}, metaState, type,
++                    KeyGestureEvent.ACTION_GESTURE_COMPLETE, displayId, focusedToken,
++                    HYPR_FLAG_KEY_RELEASE, /* appLaunchData = */null);
++            return true;
++        }
++        if (event.getRepeatCount() != 0) {
++            return mHyprHeldGestures.containsKey(held);
++        }
++        final InputGestureData customGesture;
++        synchronized (mUserLock) {
++            customGesture = mInputGestureManager.getCustomGestureForKeyEvent(mCurrentUserId,
++                    event);
++        }
++        if (customGesture == null
++                || customGesture.getAction().keyGestureType() < HYPR_PRIVATE_TYPE_MIN) {
++            return false;
++        }
++        final int type = customGesture.getAction().keyGestureType();
++        mHyprHeldGestures.put(held, type);
++        handleKeyGesture(deviceId, new int[]{keyCode}, metaState, type,
++                KeyGestureEvent.ACTION_GESTURE_COMPLETE, displayId, focusedToken,
++                /* flags = */0, customGesture.getAction().appLaunchData());
++        return true;
++    }
++
+     @SuppressLint("MissingPermission")
+     private boolean interceptShortcutsBeforeKeyCapture(@Nullable IBinder focusedToken,
+             @NonNull KeyEvent event) {
+@@ -711,6 +753,14 @@
+         final int deviceId = event.getDeviceId();
+         final boolean firstDown = down && repeatCount == 0;
+ 
++        // android-pc: the desktop shell's binds come first, before AOSP's own shortcuts (META
++        // system shortcuts, app bookmarks) and a focused window that captures keys, as a
++        // compositor's binds do (aosp-device/hypr, HyprKeybinds; docs/hypr-lua.md "System
++        // shortcuts"). A key the shell does not bind keeps AOSP's behaviour.
++        if (interceptHyprBind(focusedToken, event)) {
++            return true;
++        }
++
+         // Handle system shortcuts that should not be captured by the focused window
+         if (firstDown) {
+             InputGestureData systemShortcut = mInputGestureManager.getSystemShortcutForKeyEvent(
+diff --git a/services/core/java/com/android/server/input/InputGestureManager.java b/services/core/java/com/android/server/input/InputGestureManager.java
+--- a/services/core/java/com/android/server/input/InputGestureManager.java
++++ b/services/core/java/com/android/server/input/InputGestureManager.java
+@@ -94,6 +94,17 @@
+             createKeyTrigger(KeyEvent.KEYCODE_LANGUAGE_SWITCH, KeyEvent.META_SHIFT_ON)
+     ));
+ 
++    // android-pc: custom gestures from this type on are the desktop shell's binds
++    // (aosp-device/hypr, HyprKeybinds; KeyGestureController matches them before AOSP's own
++    // shortcuts). They may take the keys of system shortcuts and app bookmarks, never the
++    // triggers AOSP keeps from every custom gesture (ALT + Tab, CTRL + C, ...).
++    private static final int HYPR_PRIVATE_TYPE_MIN = 0x10000;
++
++    /** android-pc: the triggers listed above, before init() adds the bookmarks. */
++    @GuardedBy("mGestureLock")
++    private final Set<InputGestureData.Trigger> mHyprReservedTriggers =
++            new HashSet<>(mBlockListedTriggers);
++
+     public InputGestureManager(Context context) {
+         mContext = context;
+     }
+@@ -445,8 +456,11 @@
+     @InputManager.CustomInputGestureResult
+     public int addCustomInputGesture(int userId, InputGestureData newGesture) {
+         synchronized (mGestureLock) {
+-            if (mBlockListedTriggers.contains(newGesture.getTrigger())
+-                    || mSystemShortcuts.containsKey(newGesture.getTrigger())) {
++            final boolean hypr =
++                    newGesture.getAction().keyGestureType() >= HYPR_PRIVATE_TYPE_MIN;
++            if (hypr ? mHyprReservedTriggers.contains(newGesture.getTrigger())
++                    : mBlockListedTriggers.contains(newGesture.getTrigger())
++                            || mSystemShortcuts.containsKey(newGesture.getTrigger())) {
+                 return InputManager.CUSTOM_INPUT_GESTURE_RESULT_ERROR_RESERVED_GESTURE;
+             }
+             if (newGesture.getTrigger() instanceof InputGestureData.KeyTrigger keyTrigger) {

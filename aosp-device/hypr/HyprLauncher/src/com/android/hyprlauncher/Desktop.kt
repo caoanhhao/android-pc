@@ -19,7 +19,6 @@ import com.android.hyprtile.AnimationConfig
 import com.android.hyprtile.Bind
 import com.android.hyprtile.Mod
 import com.android.hyprtile.TouchGesture
-import com.android.hyprtile.defaultBinds
 import com.android.hyprtile.defaultTouchBinds
 import com.android.hyprtile.parseBind
 import com.android.hyprshell.IHyprReply
@@ -179,13 +178,13 @@ class Desktop private constructor(context: Context) {
     }
 
     /**
-     * The bind on [mods] + Tab: from init.lua (its list has the defaults in it), or the default
-     * binds before init.lua loaded.
+     * The bind on [mods] + Tab: from the configuration the shell has (its list has the defaults
+     * in it; before init.lua loaded, the last good one), none without one.
      */
     private fun tabBind(mods: Set<Mod>): Bind? {
-        val binds = lua.current?.wire?.lists?.get("binds")
+        val binds = lua.wire?.lists?.get("binds")
             ?.mapNotNull { runCatching { parseBind(it) }.getOrNull() }
-            ?: defaultBinds(setOf(Mod.ALT))
+            ?: emptyList()
         return binds.lastOrNull { it.baseKey == "TAB" && it.mods == mods }
     }
 

@@ -4,7 +4,9 @@
 -- option is in docs/hypr-lua.md. Split it up with require("name"), which reads name.lua
 -- next to this file (require("config.binds") reads config/binds.lua).
 
-local mainMod = "ALT" -- SUPER belongs to the host's compositor under Waydroid
+-- "$mainMod" is shell.main_mod: ALT on Waydroid (the host's compositor owns SUPER), SUPER on the
+-- tablet and the PC, unless shell.main_mod below or Settings > Desktop chooses another.
+local mainMod = "$mainMod"
 
 ------------------------
 ---- LOOK AND FEEL -----
@@ -36,7 +38,7 @@ hl.config({
 
     -- This shell's own settings.
     shell = {
-        main_mod = mainMod,     -- modifier of the default binds and of the mouse binds
+        -- main_mod = "SUPER",  -- modifier of every "$mainMod" bind; default: the device's
         default_binds = true,   -- Hyprland's example binds on main_mod (docs/hypr-lua.md)
         file_manager = "com.android.documentsui",
         -- terminal = "com.termux", -- main_mod + Q
@@ -67,7 +69,9 @@ hl.animation({ leaf = "workspaces", enabled = true, speed = 3.5,  bezier = "ease
 -- The default binds (shell.default_binds) are Hyprland's example ones on main_mod:
 -- 1-9 workspace, SHIFT 1-9 move to workspace, arrows focus, SHIFT arrows move, C close,
 -- V float, J toggle split, F maximize, SHIFT F fullscreen, E files, D / SPACE launcher,
--- ` overview. A bind on the same keys replaces one; hl.unbind removes one.
+-- ` overview. A bind on the same keys replaces one; hl.unbind removes one. Every system
+-- shortcut of the shell is a bind (docs/hypr-lua.md, "System shortcuts"); on SUPER they win
+-- over Android's own META shortcuts, and hl.unbind gives such a key back to Android.
 
 -- hl.bind(mainMod .. " + Return", hl.dsp.exec_cmd("com.termux"))
 -- hl.bind(mainMod .. " + B", function() hl.notify("Hello from Lua") end)
