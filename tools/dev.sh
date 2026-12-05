@@ -84,10 +84,14 @@ sync() {
 }
 
 # Runs "$@" as the one build: main merged, no other build, the build lock, enough disk.
-one_build() {
+before_build() {
     (( $(free_gb) >= 10 )) || die "only $(free_gb) GB free on /"
     wait_builds
     mkdir -p "$MAIN/out"
+}
+
+one_build() {
+    before_build
     flock "$LOCK" env SOONG_GOMEMLIMIT="${SOONG_GOMEMLIMIT:-14GiB}" \
         SOONG_INCREMENTAL_ANALYSIS="${SOONG_INCREMENTAL_ANALYSIS:-false}" "$@"
 }
@@ -168,7 +172,12 @@ tablet() {
         restore) exec "$SELF/tools/gts7l-main-update.sh" --restore ;;
         test)
             need_main
-            one_build "$SELF/tools/gts7l-image.sh"
+            # gts7l-image.sh takes out/.phase-e.lock for each of its builds itself: under
+            # one_build's flock its own flock waits on the parent forever (2026-12-05).
+            before_build
+            SOONG_GOMEMLIMIT="${SOONG_GOMEMLIMIT:-14GiB}" \
+                SOONG_INCREMENTAL_ANALYSIS="${SOONG_INCREMENTAL_ANALYSIS:-false}" \
+                "$SELF/tools/gts7l-image.sh"
             grep '^kind=\|^problem=' "$MAIN/out/gts7l/images/SOURCE" || true
             exec "$SELF/tools/gts7l-android-flash.sh" --yes --keep-data "$MAIN/out/gts7l/images" ;;
         *) die "usage: tools/dev.sh tablet check|update|restore|test" ;;
