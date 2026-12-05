@@ -1,6 +1,8 @@
 #!/bin/bash
 # Build the AOSP 17 (android-17.0.0_r1) Cuttlefish images one step at a time via tools/limited-build.sh.
 # A step is "+"-joined targets; names ending in .img/.txt are files in $PRODUCT_OUT.
+# Images come from fsgen staging directories, not from $PRODUCT_OUT/<partition>/, which only
+# `droid` or a named module refreshes (docs/aosp-build.md): check images with dump.erofs.
 # The *_dlkm + vbmeta* + super group must stay in one step (see docs/aosp-build.md).
 # PRODUCT picks the lunch product: aosp_pc_x86_64 (ours, aosp-device/) or aosp_cf_x86_64_only_phone (stock).
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

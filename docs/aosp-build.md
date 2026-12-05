@@ -73,6 +73,21 @@ then `droid`.
 - **The `*_dlkm` + `vbmeta_*` + `super` group must be built in one step.** Otherwise
   super carries a `vendor_dlkm` with a new root digest while `vbmeta_vendor_dlkm` is
   stale, and the kernel reboots with `dm-verity device corrupted`.
+- **Images do not come from `out/target/product/<device>/<partition>/`.** Every image is an
+  fsgen `android_filesystem` (`<product>_generated_<partition>_image`) that assembles its own
+  staging directory, `out/soong/.intermediates/build/soong/fsgen/<product>_generated_<partition>_image/android_common/<partition>/`,
+  from the modules' intermediates; `out/target/product/<device>/<partition>.img` is a copy of
+  that image. The installed tree beside it (`system/framework/framework.jar`,
+  `system_ext/priv-app/*`, `vendor/overlay/*`) is written only by goals that depend on the
+  modules' `-install` targets: `droid`, a named module, `sync`. After image steps alone it keeps the
+  last `droid`'s files: on 2026-12-05 they dated from the 2026-12-03 `droid`, while the images
+  carried that day's framework and apps. Deleting an installed file does not change an image.
+  Inspect what an image holds with `out/host/linux-x86/bin/dump.erofs --path=/<file> <image>`
+  (prints the file's build time) or in the staging directory, never in the installed tree.
+- **Module intermediates are shared between products.** `out/soong/.intermediates/<module dir>/<module>/android_common/`
+  has no product in its path, so the tablet's build (`aosp_gts7l`, same `out/`) rewrites the
+  PC's APKs there and the next PC build rewrites them back. Only fsgen staging directories and
+  `out/target/product/<device>/` are per product. `out/last_kati_suffix` names the product built last.
 - **Siso replaces ninja on AOSP 17.** Siso rejects `-jN` in `NINJA_ARGS`
   (`flag provided but not defined: -j3`); it takes `--local_jobs` from `m -jN`. The
   build therefore passes `NINJA_ARGS=` (empty), and `tools/limited-build.sh` only
