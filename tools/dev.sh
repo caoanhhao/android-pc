@@ -17,9 +17,10 @@
 #                                    the background, done at "booted: build ... (main <sha>)"
 #   tools/dev.sh end                 leaving a branch unmerged: lists aosp/ patches to revert,
 #                                    puts the tablet back on main if it runs this branch's build
-#   tools/dev.sh tablet check|update|restore|test
+#   tools/dev.sh tablet check|update|restore|test|flash
 #                                    test: gts7l image of this branch (main merged), flashed
-#                                    with --keep-data from the bring-up shell
+#                                    with --keep-data from the bring-up shell (Android is
+#                                    rebooted into it); flash: the last built image again
 #   tools/dev.sh vm [ARGS...]        the QEMU launcher (one VM at a time; >4 vCPUs only with no
 #                                    build running)
 #   tools/dev.sh usb IMG             update the SanDisk stick in place (keeps userdata); run it
@@ -165,6 +166,21 @@ end() {
     say "end: nothing on the tablet from $br"
 }
 
+# Android running: reboot it into the bring-up shell (recovery, a cold reset) that
+# gts7l-android-flash.sh flashes from, as tools/gts7l-main-update.sh does.
+to_bringup() {
+    local ip=172.16.42.1 t
+    ping -c1 -W2 "$ip" >/dev/null 2>&1 && return
+    [[ $(adb -d get-state 2>/dev/null) == device ]] ||
+        die "tablet not reachable (no adb over USB, no bring-up shell on $ip)"
+    say "rebooting the tablet into the bring-up shell"
+    adb -d reboot recovery
+    for (( t = 0; t < 240; t += 5 )); do ping -c1 -W2 "$ip" >/dev/null 2>&1 && break; sleep 5; done
+    ping -c1 -W2 "$ip" >/dev/null 2>&1 ||
+        die "no bring-up shell on $ip 4 min after 'adb reboot recovery' (the gts7l-bringup NCM connection up?)"
+    sleep 5
+}
+
 tablet() {
     case ${1:-check} in
         check)   exec "$SELF/tools/gts7l-main-update.sh" --check ;;
@@ -178,9 +194,13 @@ tablet() {
             SOONG_GOMEMLIMIT="${SOONG_GOMEMLIMIT:-14GiB}" \
                 SOONG_INCREMENTAL_ANALYSIS="${SOONG_INCREMENTAL_ANALYSIS:-false}" \
                 "$SELF/tools/gts7l-image.sh"
+            tablet flash ;;
+        flash)
+            # The images tools/dev.sh tablet test built last, without building again.
             grep '^kind=\|^problem=' "$MAIN/out/gts7l/images/SOURCE" || true
+            to_bringup
             exec "$SELF/tools/gts7l-android-flash.sh" --yes --keep-data "$MAIN/out/gts7l/images" ;;
-        *) die "usage: tools/dev.sh tablet check|update|restore|test" ;;
+        *) die "usage: tools/dev.sh tablet check|update|restore|test|flash" ;;
     esac
 }
 
