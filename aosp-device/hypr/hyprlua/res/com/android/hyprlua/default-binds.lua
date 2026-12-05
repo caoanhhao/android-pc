@@ -45,7 +45,7 @@ end)
 -- the same keys on a window already there move it back to the current workspace. Named ones:
 -- toggle_special("term") and move({ workspace = "special:term" }).
 hl.bind(mainMod .. " + S", hl.dsp.workspace.toggle_special())
-hl.bind(mainMod .. " + CTRL + S", hl.dsp.window.move({ workspace = "special" }))
+hl.bind(mainMod .. " + CTRL + SHIFT + S", hl.dsp.window.move({ workspace = "special" }))
 
 ------------------------
 ---- APPS AND PANELS ---
@@ -169,10 +169,10 @@ hl.bind(mainMod .. " + SHIFT + V", hl.dsp.clipboard_history())
 -- (installed by the user; a notification says so when it is missing). ALT + CTRL + T is
 -- "move down" here, so SHIFT.
 hl.bind(mainMod .. " + SHIFT + T", hl.dsp.translate())
--- Screenshots as the host's custom binds have them: SHIFT + S an area, CTRL + SHIFT + S the
--- whole screen.
+-- Screenshots: CTRL + S the whole screen (AOSP's META + S, which the special workspace above
+-- takes), SHIFT + S an area as the host's custom binds have it.
+hl.bind(mainMod .. " + CTRL + S", hl.dsp.screenshot({ mode = "full" }))
 hl.bind(mainMod .. " + SHIFT + S", hl.dsp.screenshot({ mode = "area" }))
-hl.bind(mainMod .. " + CTRL + SHIFT + S", hl.dsp.screenshot({ mode = "full" }))
 -- The host's SUPER + SHIFT + Escape (hyprlock) and SUPER + Escape (its user panel).
 hl.bind(mainMod .. " + SHIFT + Escape", hl.dsp.lock())
 hl.bind(mainMod .. " + Escape", hl.dsp.user_switcher())

@@ -82,6 +82,10 @@ class MainModLuaTest {
             assertEquals(mods.single().name, c.wire.values["mod"])
             assertEquals(Bind(mods, "S", "togglespecialworkspace"), bindOn(c, mods, "S"))
             assertEquals(Bind(mods, "Q", "killactive"), bindOn(c, mods, "Q"))
+            assertEquals(Bind(mods + Mod.CTRL, "S", "screenshot", "full"), bindOn(c, mods + Mod.CTRL, "S"))
+            assertEquals(Bind(mods + Mod.SHIFT, "S", "screenshot", "area"), bindOn(c, mods + Mod.SHIFT, "S"))
+            assertEquals(Bind(mods + Mod.CTRL + Mod.SHIFT, "S", "movetoworkspace", "special"),
+                bindOn(c, mods + Mod.CTRL + Mod.SHIFT, "S"))
             assertEquals(Bind(mods, "L", "notifications"), bindOn(c, mods, "L"))
             assertEquals(Bind(mods + Mod.SHIFT, "V", "clipboardhistory"), bindOn(c, mods + Mod.SHIFT, "V"))
             assertEquals(Bind(mods + Mod.CTRL, "5", "movetoworkspace", "5"), bindOn(c, mods + Mod.CTRL, "5"))

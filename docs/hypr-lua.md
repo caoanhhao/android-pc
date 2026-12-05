@@ -237,7 +237,7 @@ to the lock screen. A META key no bind uses does what AOSP does.
 | `$mod + mouse:272` / `273` / `274` | drag / resize / float the window under the pointer | hyprtile `defaultMouseBinds()`; HyprMouse fell back to `persist.hypr.mod` | `shell-defaults.lua` and the shipped init.lua (272, 273) |
 | any, `persist.hypr.bind.1..32` | extra binds without Lua | HyprKeybinds | removed: `hl.bind` in init.lua |
 | `$mod + Q`, `+ F`, `+ SHIFT + F`, `+ Space`, `+ CTRL + Space`, `+ CTRL + SHIFT + F` | close, fullscreen, maximize, float, pin, fill and pin | shipped binds.lua, literal `ALT` | binds.lua on `$mainMod` |
-| `$mod + S` / `+ CTRL + S` | special workspace toggle / window into it | same | binds.lua on `$mainMod` |
+| `$mod + S` / `+ CTRL + SHIFT + S` | special workspace toggle / window into it | same, the window on `+ CTRL + S` | binds.lua on `$mainMod` |
 | `$mod + Return`, `+ W`, `+ E`, `+ P`, `+ SHIFT + C`, `+ KP_Enter`, `+ CTRL + KP_Enter` | Termux, Chromium, Files, HyprTop, calculator, Termux (floating) | same | binds.lua on `$mainMod` |
 | `$mod + L`, `+ R`, `+ D` | notifications, quick settings, launcher | same | binds.lua on `$mainMod` |
 | `$mod + B`, `+ SHIFT + B` | bar toggle, bar reload | same | binds.lua on `$mainMod` |
@@ -245,7 +245,7 @@ to the lock screen. A META key no bind uses does what AOSP does.
 | `$mod + Tab`, `+ SHIFT + grave` | window focused before, previous workspace | same | binds.lua on `$mainMod` |
 | `$mod + 1..0`, `+ KP_End..KP_Insert`, with `CTRL` / `SHIFT` | workspaces 1-20, move and follow, move silently | same | binds.lua on `$mainMod` |
 | `$mod + SHIFT + equal / minus / wheel / mouse:274` | zoom in, out, reset | same | binds.lua on `$mainMod` |
-| `$mod + SHIFT + V`, `+ SHIFT + T`, `+ SHIFT + S`, `+ CTRL + SHIFT + S`, `+ SHIFT + Escape`, `+ Escape` | clipboard history, translate, screenshot area / full, lock, user switcher | same | binds.lua on `$mainMod` |
+| `$mod + SHIFT + V`, `+ SHIFT + T`, `+ SHIFT + S`, `+ CTRL + S`, `+ SHIFT + Escape`, `+ Escape` | clipboard history, translate, screenshot area / full, lock, user switcher | same, the full screenshot on `+ CTRL + SHIFT + S` | binds.lua on `$mainMod` |
 | `$mod + F12 / F11 / F3 / F2`, `+ CTRL + SHIFT + P`, `+ CTRL + P`, `+ SHIFT + P`, `+ SHIFT + Space`, `+ SHIFT + Q`, `+ SHIFT + R`, `+ SHIFT + W`, `+ CTRL + SHIFT + W` | volume, brightness, displays, input method, force-stop, reload, wallpaper | same | binds.lua on `$mainMod` |
 | `$mod + wheel` | next / previous workspace | same | binds.lua on `$mainMod` |
 | `ALT + Tab`, `ALT + SHIFT + Tab` | the switcher, `shell.alt_tab` (E4) | InputManager's recents gesture, HyprLauncher `AltTabSwitcher` | unchanged: InputManager fixes these keys on ALT; `shell.alt_tab` and the `ALT + Tab` bind (`"bind"`) configure them |
@@ -494,7 +494,7 @@ next to the default init.lua on first run.
 | `ALT + Tab` | the switcher (`shell.alt_tab`, E4): tapped, the window focused before (the host's `SUPER + TAB`); held, walk the focus history, release to switch. The file's `ALT + Tab` bind is what `alt_tab = "bind"` would run. Not under Waydroid, where the host keeps `ALT + TAB` |
 | `ALT + grave`, `ALT + SHIFT + grave` | the overview (the shell's default), the previous workspace (the host's `SUPER + GRAVE`; `binds.workspace_back_and_forth` too) |
 | `ALT + B`, `ALT + SHIFT + B` | hide/show the bar, re-create it (Phase E7) |
-| `ALT + S`, `ALT + CTRL + S` | the special workspace over the current one, toggled; the focused window into it (again: back out; Phase E5) |
+| `ALT + S`, `ALT + CTRL + SHIFT + S` | the special workspace over the current one, toggled; the focused window into it (again: back out; Phase E5) |
 | `ALT + SHIFT + equal / minus`, `ALT + SHIFT + wheel down / up`, `ALT + SHIFT + middle button` | zoom in / out by 0.5, by 0.2, reset (Phase E10) |
 
 Left out, with no counterpart here: screenshots and screen
@@ -698,7 +698,7 @@ hl.animation({ leaf = "specialWorkspaceOut", speed = 2, bezier = "quick", style 
 
 ```lua
 hl.bind("ALT + S", hl.dsp.workspace.toggle_special())                     -- special
-hl.bind("ALT + CTRL + S", hl.dsp.window.move({ workspace = "special" }))  -- again: back out
+hl.bind("ALT + CTRL + SHIFT + S", hl.dsp.window.move({ workspace = "special" }))  -- again: back out
 hl.bind("ALT + T", hl.dsp.workspace.toggle_special("term"))
 hl.window_rule({ match = { class = "^com\\.termux$" }, workspace = "special:term silent" })
 hl.workspace_rule({ workspace = "special:term", gaps_out = 60 })
