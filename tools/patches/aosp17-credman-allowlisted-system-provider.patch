@@ -1,0 +1,173 @@
+diff --git a/core/java/android/service/credentials/CredentialProviderInfoFactory.java b/core/java/android/service/credentials/CredentialProviderInfoFactory.java
+index 2266e96..ef758b7 100644
+--- a/core/java/android/service/credentials/CredentialProviderInfoFactory.java
++++ b/core/java/android/service/credentials/CredentialProviderInfoFactory.java
+@@ -47,6 +47,7 @@ import android.util.Xml;
+ 
+ import com.android.internal.R;
+ import com.android.internal.annotations.VisibleForTesting;
++import com.android.internal.util.HexDump;
+ 
+ import org.xmlpull.v1.XmlPullParser;
+ import org.xmlpull.v1.XmlPullParserException;
+@@ -195,7 +196,60 @@ public final class CredentialProviderInfoFactory {
+                     CredentialProviderService.TEST_SYSTEM_PROVIDER_META_DATA_KEY);
+         }
+ 
+-        return isSystemProviderWithValidPermission(serviceInfo, context);
++        return isSystemProviderWithValidPermission(serviceInfo, context)
++                || isAllowlistedSystemProvider(context, serviceInfo.packageName);
++    }
++
++    /**
++     * Local (android-pc): whether {@code packageName} may act as a system credential provider
++     * although it is not a system app (R.array.config_credentialSystemProviderAllowlist): it is
++     * installed and signed with the certificate listed for it.
++     */
++    public static boolean isAllowlistedSystemProvider(
++            @NonNull Context context, @NonNull String packageName) {
++        final String[] entries =
++                context.getResources().getStringArray(
++                        R.array.config_credentialSystemProviderAllowlist);
++        for (String entry : entries) {
++            final int sep = entry.indexOf(':');
++            if (sep <= 0 || !packageName.equals(entry.substring(0, sep))) {
++                continue;
++            }
++            final byte[] cert;
++            try {
++                cert = HexDump.hexStringToByteArray(entry.substring(sep + 1).trim());
++            } catch (RuntimeException e) {
++                Slog.w(TAG, "Bad config_credentialSystemProviderAllowlist entry: " + entry);
++                continue;
++            }
++            if (cert.length == 32
++                    && context.getPackageManager().hasSigningCertificate(
++                            packageName, cert, PackageManager.CERT_INPUT_SHA256)) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    /**
++     * Local (android-pc): the packages of R.array.config_credentialSystemProviderAllowlist that
++     * are installed with their listed certificate.
++     */
++    @NonNull
++    public static List<String> getAllowlistedSystemProviderPackages(@NonNull Context context) {
++        final List<String> packages = new ArrayList<>();
++        for (String entry :
++                context.getResources().getStringArray(
++                        R.array.config_credentialSystemProviderAllowlist)) {
++            final int sep = entry.indexOf(':');
++            if (sep > 0) {
++                final String pkg = entry.substring(0, sep);
++                if (!packages.contains(pkg) && isAllowlistedSystemProvider(context, pkg)) {
++                    packages.add(pkg);
++                }
++            }
++        }
++        return packages;
+     }
+ 
+     private static CredentialProviderInfo.Builder populateMetadata(
+@@ -396,6 +450,13 @@ public final class CredentialProviderInfoFactory {
+                 continue;
+             }
+ 
++            // Local (android-pc): an allowlisted app outside the system partitions (microG).
++            if (serviceInfo != null
++                    && isAllowlistedSystemProvider(context, serviceInfo.packageName)) {
++                services.add(serviceInfo);
++                continue;
++            }
++
+             try {
+                 ApplicationInfo appInfo =
+                         context.getPackageManager()
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index 4d9382a..73c74a0 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -3785,6 +3785,12 @@
+      defined at config_fallbackCredentialManagerDialogComponent will be used instead. -->
+     <string name="config_oemCredentialManagerDialogComponent" translatable="false"></string>
+ 
++    <!-- Local (android-pc): apps that are not on a system partition but may still act as system
++     credential providers (CredentialProviderService.SYSTEM_SERVICE_INTERFACE), e.g. microG
++     installed as an ordinary app. Each item is "<package>:<SHA-256 of a signing certificate, hex>";
++     a package counts only while signed with that certificate. Empty: system apps only. -->
++    <string-array name="config_credentialSystemProviderAllowlist" translatable="false" />
++
+     <!-- Name of the broadcast receiver that is used to receive provider change events -->
+     <string name="config_credentialManagerReceiverComponent" translatable="false"
+             >com.android.credentialmanager/com.android.credentialmanager.CredentialProviderReceiver</string>
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index ee9ad94..7719104 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -2491,6 +2491,7 @@
+   <java-symbol type="string" name="config_carrierAppInstallDialogComponent" />
+   <java-symbol type="string" name="config_fallbackCredentialManagerDialogComponent" />
+   <java-symbol type="string" name="config_oemCredentialManagerDialogComponent" />
++  <java-symbol type="array" name="config_credentialSystemProviderAllowlist" />
+   <java-symbol type="string" name="config_credentialManagerReceiverComponent" />
+   <java-symbol type="string" name="config_defaultNetworkScorerPackageName" />
+   <java-symbol type="string" name="config_persistentDataPackageName" />
+diff --git a/services/credentials/java/com/android/server/credentials/CredentialManagerService.java b/services/credentials/java/com/android/server/credentials/CredentialManagerService.java
+index 2b298c5..d0ff107 100644
+--- a/services/credentials/java/com/android/server/credentials/CredentialManagerService.java
++++ b/services/credentials/java/com/android/server/credentials/CredentialManagerService.java
+@@ -293,13 +293,48 @@ public final class CredentialManagerService
+         }
+     }
+ 
++    /**
++     * Local (android-pc): an allowlisted system provider that is an ordinary app (microG) can be
++     * installed after the cache was built; system apps cannot, so the cache never looked for new
++     * ones.
++     */
++    @GuardedBy("mLock")
++    @SuppressWarnings("GuardedBy") // ErrorProne requires service.mLock which is the same
++    // this.mLock
++    private boolean isAllowlistedSystemProviderMissing(
++            List<CredentialManagerServiceImpl> services) {
++        for (String pkg :
++                CredentialProviderInfoFactory.getAllowlistedSystemProviderPackages(mContext)) {
++            boolean cached = false;
++            for (CredentialManagerServiceImpl service : services) {
++                if (service != null && pkg.equals(service.getCredentialProviderInfo()
++                        .getServiceInfo().packageName)) {
++                    cached = true;
++                    break;
++                }
++            }
++            if (!cached) {
++                return true;
++            }
++        }
++        return false;
++    }
++
+     @GuardedBy("mLock")
+     private List<CredentialManagerServiceImpl> getOrConstructSystemServiceListLock(
+             int resolvedUserId) {
+         List<CredentialManagerServiceImpl> services = mSystemServicesCacheList.get(resolvedUserId);
+-        if (services == null || services.size() == 0) {
+-            services = constructSystemServiceListLocked(resolvedUserId);
+-            mSystemServicesCacheList.put(resolvedUserId, services);
++        // Local (android-pc): as system_server, not as the calling app, whose package visibility
++        // may hide the provider (microG).
++        final long origId = Binder.clearCallingIdentity();
++        try {
++            if (services == null || services.size() == 0
++                    || isAllowlistedSystemProviderMissing(services)) {
++                services = constructSystemServiceListLocked(resolvedUserId);
++                mSystemServicesCacheList.put(resolvedUserId, services);
++            }
++        } finally {
++            Binder.restoreCallingIdentity(origId);
+         }
+         return services;
+     }

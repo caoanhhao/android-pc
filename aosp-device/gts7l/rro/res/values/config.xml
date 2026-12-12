@@ -31,4 +31,14 @@
          focus from all of them. Read once at boot unless Settings.System
          multi_audio_focus_enabled is set. -->
     <bool name="config_multi_audio_focus_enabled_default">true</bool>
+
+    <!-- microG installed as an ordinary app (tools/gts7l-google-apps.sh) is a system credential
+         provider, so "Sign in with Google" (Credential Manager, GetGoogleIdOption) reaches its
+         GoogleIdService (tools/patches/aosp17-credman-allowlisted-system-provider.patch). Only
+         with microG's release key or, for our patched build (tools/gts7l-microg-patch.sh),
+         AOSP's testkey: the same certificates as aosp17-microg-signature-spoofing.patch. -->
+    <string-array name="config_credentialSystemProviderAllowlist" translatable="false">
+        <item>com.google.android.gms:9bd06727e62796c0130eb6dab39b73157451582cbd138e86c468acc395d14165</item>
+        <item>com.google.android.gms:a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc</item>
+    </string-array>
 </resources>
