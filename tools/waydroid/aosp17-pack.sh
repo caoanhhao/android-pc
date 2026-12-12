@@ -9,6 +9,8 @@
 # file capabilities).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# From a git worktree the AOSP tree (and out/) is the main checkout's.
+[[ -d $ROOT/aosp ]] || ROOT="$(cd "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)/.." && pwd)"
 P=$ROOT/aosp/out/target/product/pc_x86_64
 OUT=${1:-$ROOT/out/waydroid-aosp17/images}
 MKFS=$ROOT/aosp/out/host/linux-x86/bin/mkfs.erofs
