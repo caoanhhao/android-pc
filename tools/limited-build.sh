@@ -15,18 +15,7 @@ set -euo pipefail
 CPUS=${BUILD_CPUS:-8-15}
 CORES=0; IFS=, read -ra _r <<<"$CPUS"
 for r in "${_r[@]}"; do if [[ $r == *-* ]]; then CORES=$(( CORES + ${r#*-} - ${r%-*} + 1 )); else CORES=$(( CORES + 1 )); fi; done
-# BUILD_SWAP overrides the swap cap. On a host with less than 28 GB of RAM (16 GB since
-# 2026-12-13) the defaults are RAM minus 5 GB and 16 GB of swap: a 20 GB cap above the real
-# RAM with only 4 GB of swap let soong_build (13.6 GB peak) run the whole host out of memory,
-# and the kernel OOM killer stopped it on every try (docs/gts7l.md §37).
-ram_gb=$(( $(sed -n 's/^MemTotal: *\([0-9]*\) kB/\1/p' /proc/meminfo) / 1048576 ))
-if (( ram_gb < 28 )); then
-    MEM=${BUILD_MEM:-$(( ram_gb - 5 ))G}
-    SWAP=${BUILD_SWAP:-16G}
-else
-    MEM=${BUILD_MEM:-20G}
-    SWAP=${BUILD_SWAP:-4G}
-fi
+MEM=${BUILD_MEM:-20G}
 DISK_FLOOR_GB=${BUILD_DISK_FLOOR_GB:-10}
 
 free_gb() { df -BG --output=avail / | tail -1 | tr -dc '0-9'; }
@@ -44,7 +33,7 @@ export MAKEFLAGS="-j${CORES}"
 systemd-run --user --scope --quiet --unit="$unit" --nice=10 \
     -p AllowedCPUs="$CPUS" \
     -p CPUQuota="$((CORES * 100))%" \
-    -p MemoryHigh="$MEM" -p MemoryMax="$MEM" -p MemorySwapMax="$SWAP" \
+    -p MemoryHigh="$MEM" -p MemoryMax="$MEM" -p MemorySwapMax=4G \
     -p IOWeight=20 \
     taskset -c "$CPUS" "$@" <&0 &   # keep stdin (bash gives background jobs /dev/null)
 pid=$!
