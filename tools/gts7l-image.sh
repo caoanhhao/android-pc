@@ -82,9 +82,11 @@ if [[ ${1:-} != pack ]]; then
         "$WT/tools/aosp17-build.sh"
     # The Soong-only build's boot.img is GKI-style and carries no ramdisk (that goes to
     # init_boot); the generated ramdisk module has no phony target, so build its file.
+    # SOONG_GOMEMLIMIT from the caller, like aosp17-build.sh: on the 16 GB host a 14 GiB limit
+    # let soong_build grow until the kernel OOM killer stopped it (docs/aosp-build.md).
     flock "$LOCK" bash -c 'cd "$1/aosp" && source build/envsetup.sh >/dev/null &&
         lunch aosp_gts7l-cp2a-userdebug >/dev/null &&
-        SOONG_GOMEMLIMIT=14GiB SOONG_INCREMENTAL_ANALYSIS=false NINJA_ARGS= \
+        SOONG_GOMEMLIMIT=${SOONG_GOMEMLIMIT:-14GiB} SOONG_INCREMENTAL_ANALYSIS=false NINJA_ARGS= \
         "$1/tools/limited-build.sh" m -j8 "${2#$1/aosp/}"' _ "$ROOT" "$RAMDISK"
 fi
 
