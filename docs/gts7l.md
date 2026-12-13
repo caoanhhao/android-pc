@@ -2575,4 +2575,11 @@ Checked on the tablet (test build eng.caoanh.20261213.1101, Turnip defaults set 
 - screen off and on: SurfaceFlinger keeps RE Vulkan, no crash (USB connected, so no real suspend);
 - no GPU hang, fault or recovery in `dmesg`, no native crash.
 
-Not checked: Artemis/Moonlight (not installed), a real suspend with the cable out.
+On main's build eng.caoanh.20261213.1225 (main 7de561e): the same properties, `RE Vulkan`,
+`Skia (Vulkan)`, `glprobe` on zink; Where Winds Meet reaches its title screen and logs
+`TU_DEBUG_APP: com.netease.yyvn gets TU_DEBUG 0xa8` (sysmem, nolrz, noubwc), no GPU hang. The
+first try of the property, `com.netease.yyvn=sysmem,...`, came out empty in `/vendor/build.prop`
+(the build cuts a property value at its second `=`), hence `/` as the separator.
+
+Not checked: Artemis/Moonlight (not installed), a real suspend with the cable out, a long
+Where Winds Meet session in the world.
