@@ -66,7 +66,8 @@ PRODUCT_PACKAGES += \
     gralloc.minigbm
 PRODUCT_VENDOR_PROPERTIES += ro.hardware.gralloc=minigbm
 
-# GPU: Mesa freedreno (EGL/GLES) and Turnip (Vulkan) for the Adreno 650. AOSP 17's
+# GPU: Mesa Turnip (Vulkan) and zink (EGL/GLES on Turnip) for the Adreno 650; freedreno's
+# gallium driver is built in as well (zink's fallback, and to compare). AOSP 17's
 # external/mesa3d has Soong files only for lavapipe, zink and gfxstream, so
 # tools/gts7l-mesa.sh cross builds external/mesa3d (and a static external/libdrm) with meson
 # and the NDK, and installs the libraries with a generated Android.bp in
@@ -84,12 +85,16 @@ PRODUCT_PACKAGES += \
     libGLESv2_mesa \
     libgallium_dri \
     vulkan.freedreno
-# Turnip draws the UI: HWUI (apps) and SurfaceFlinger's RenderEngine use Skia on Vulkan.
-# HWUI needs two queues in the graphics family, which Turnip has only with
-# tools/patches/aosp17-turnip-two-gfx-queues.patch (docs/gts7l.md §37).
+# Turnip is the GPU driver (docs/gts7l.md §37): HWUI (apps) and SurfaceFlinger's RenderEngine
+# use Skia on Vulkan, and EGL/GLES (boot animation, GL apps, camera and video GL paths) is
+# Mesa's zink on Turnip, picked by MESA_LOADER_DRIVER_OVERRIDE, which Mesa reads from
+# debug.mesa.loader.driver.override (`setprop debug.mesa.loader.driver.override msm` brings
+# freedreno's GLES back for new processes, to compare). HWUI needs two queues in the
+# graphics family, which Turnip has only with tools/patches/aosp17-turnip-two-gfx-queues.patch.
 PRODUCT_VENDOR_PROPERTIES += \
     debug.hwui.renderer=skiavk \
     debug.renderengine.backend=skiavkthreaded \
+    debug.mesa.loader.driver.override=zink \
     ro.hardware.egl=mesa \
     ro.hardware.vulkan=freedreno
 # Turnip renders straight to system memory, without LRZ or UBWC: with GMEM binning, LRZ and
