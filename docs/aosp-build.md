@@ -166,3 +166,10 @@ The i7-13700K (Raptor Lake, known Vmin degradation) keeps failing under build lo
 The build completes thanks to retries, and `avbtool verify_image --follow_chain_partitions`
 passes on the AOSP 17 `vbmeta.img` chain.
 Still, check BIOS/microcode and RAM (memtest86+) before fully trusting the output.
+
+Since 2026-12-13 the host has 16 GB of RAM (32 GB until 2026-12-05). `soong_build` alone
+peaks at about 15 GB (13.5 GB RSS plus swap) even with `SOONG_GOMEMLIMIT=8GiB`, so the old
+build scope (20 GB cap above the real RAM, 4 GB of swap) ran the host out of memory and the
+kernel OOM killer stopped every analysis. `tools/limited-build.sh` now caps a build at RAM
+minus 5 GB with 16 GB of swap on a host under 28 GB (`BUILD_MEM`, `BUILD_SWAP` override it);
+analysis is slower (it swaps) but finishes.
