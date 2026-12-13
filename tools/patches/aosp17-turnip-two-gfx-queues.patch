@@ -1,0 +1,190 @@
+diff --git a/src/freedreno/vulkan/tu_device.cc b/src/freedreno/vulkan/tu_device.cc
+index d7256c3e..c289aa6c 100644
+--- a/src/freedreno/vulkan/tu_device.cc
++++ b/src/freedreno/vulkan/tu_device.cc
+@@ -1569,14 +1569,16 @@ static const struct vk_pipeline_cache_object_ops *const cache_import_ops[] = {
+    NULL,
+ };
+ 
+-/* Note if we introduce more queues in a family that we may need to reduce the max
+- * scope in our nir_opt_acquire_release_barriers() call.  See
++/* Two queues in the graphics family: Android 17's HWUI asserts at least two (one for the
++ * render thread, one for AHardwareBuffer uploads from another thread). Each queue is its own
++ * msm submitqueue. With more than one queue in the family, tu_shader.cc limits
++ * nir_opt_acquire_release_barriers() to workgroup scope, see
+  * https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/33504#note_2807879
+  */
+ static const VkQueueFamilyProperties tu_gfx_queue_family_properties = {
+    .queueFlags =
+       VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT,
+-   .queueCount = 1,
++   .queueCount = 2,
+    .timestampValidBits = 48,
+    .minImageTransferGranularity = { 1, 1, 1 },
+ };
+@@ -1585,7 +1587,7 @@ static const VkQueueFamilyProperties tu_gfx_sparse_queue_family_properties = {
+    .queueFlags =
+       VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT |
+       VK_QUEUE_SPARSE_BINDING_BIT,
+-   .queueCount = 1,
++   .queueCount = 2,
+    .timestampValidBits = 48,
+    .minImageTransferGranularity = { 1, 1, 1 },
+ };
+diff --git a/src/freedreno/vulkan/tu_knl.h b/src/freedreno/vulkan/tu_knl.h
+index 93c1b6f6..8cce8e30 100644
+--- a/src/freedreno/vulkan/tu_knl.h
++++ b/src/freedreno/vulkan/tu_knl.h
+@@ -173,8 +173,13 @@ struct tu_knl {
+    const struct vk_device_entrypoint_table *device_entrypoints;
+ };
+ 
++/* The graphics queue family has two queues (tu_device.cc): a zombie VMA waits for the
++ * last fence of each of them.
++ */
++#define TU_ZOMBIE_VMA_QUEUES 2
++
+ struct tu_zombie_vma {
+-   int fence;
++   int fence[TU_ZOMBIE_VMA_QUEUES];
+    uint32_t gem_handle;
+ #ifdef TU_HAS_VIRTIO
+    uint32_t res_id;
+diff --git a/src/freedreno/vulkan/tu_knl_drm.cc b/src/freedreno/vulkan/tu_knl_drm.cc
+index c3e88289..e66a2797 100644
+--- a/src/freedreno/vulkan/tu_knl_drm.cc
++++ b/src/freedreno/vulkan/tu_knl_drm.cc
+@@ -86,7 +86,10 @@ tu_bo_make_zombie(struct tu_device *dev, struct tu_bo *bo)
+ #endif
+    vma->iova = bo->iova;
+    vma->size = bo->size;
+-   vma->fence = p_atomic_read(&dev->queues[0]->fence);
++   for (unsigned q = 0; q < TU_ZOMBIE_VMA_QUEUES; q++) {
++      vma->fence[q] = q < (unsigned) dev->queue_count[0] ?
++         p_atomic_read(&dev->queues[0][q].fence) : -1;
++   }
+ 
+    /* Must be cleared under the VMA mutex, or another thread could race to
+     * reap the VMA, closing the BO and letting a new GEM allocation produce
+diff --git a/src/freedreno/vulkan/tu_knl_drm_msm.cc b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+index 1a47189d..d1df6a8b 100644
+--- a/src/freedreno/vulkan/tu_knl_drm_msm.cc
++++ b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+@@ -495,25 +495,36 @@ tu_free_zombie_vma_locked(struct tu_device *dev, bool wait)
+       struct tu_zombie_vma *vma = (struct tu_zombie_vma *)
+             u_vector_head(&dev->zombie_vmas);
+       /* Wait for 3s (arbitrary timeout) */
+-      VkResult ret = tu_wait_fence(dev, dev->queues[0]->msm_queue_id,
+-                                   vma->fence, 3000000000);
++      for (unsigned q = 0; q < TU_ZOMBIE_VMA_QUEUES; q++) {
++         if (vma->fence[q] < 0)
++            continue;
++         VkResult ret = tu_wait_fence(dev, dev->queues[0][q].msm_queue_id,
++                                      vma->fence[q], 3000000000);
+ 
+-      if (ret != VK_SUCCESS)
+-         return ret;
++         if (ret != VK_SUCCESS)
++            return ret;
++      }
+    }
+ 
+-   int last_signaled_fence = -1;
++   int last_signaled_fence[TU_ZOMBIE_VMA_QUEUES];
++   for (unsigned q = 0; q < TU_ZOMBIE_VMA_QUEUES; q++)
++      last_signaled_fence[q] = -1;
+    while (u_vector_length(&dev->zombie_vmas) > 0) {
+       struct tu_zombie_vma *vma = (struct tu_zombie_vma *)
+             u_vector_tail(&dev->zombie_vmas);
+-      if (vma->fence > last_signaled_fence) {
+-         VkResult ret =
+-            tu_wait_fence(dev, dev->queues[0]->msm_queue_id, vma->fence, 0);
++      VkResult ret = VK_SUCCESS;
++      for (unsigned q = 0; q < TU_ZOMBIE_VMA_QUEUES; q++) {
++         if (vma->fence[q] <= last_signaled_fence[q])
++            continue;
++         ret = tu_wait_fence(dev, dev->queues[0][q].msm_queue_id,
++                             vma->fence[q], 0);
+          if (ret != VK_SUCCESS)
+-            return ret;
++            break;
+ 
+-         last_signaled_fence = vma->fence;
++         last_signaled_fence[q] = vma->fence[q];
+       }
++      if (ret != VK_SUCCESS)
++         return ret;
+ 
+       if (vma->gem_handle) {
+          /* Ensure that internal kernel's vma is freed. */
+diff --git a/src/freedreno/vulkan/tu_knl_drm_virtio.cc b/src/freedreno/vulkan/tu_knl_drm_virtio.cc
+index e063030d..ea2aab24 100644
+--- a/src/freedreno/vulkan/tu_knl_drm_virtio.cc
++++ b/src/freedreno/vulkan/tu_knl_drm_virtio.cc
+@@ -461,11 +461,15 @@ tu_free_zombie_vma_locked(struct tu_device *dev, bool wait)
+       struct tu_zombie_vma *vma = (struct tu_zombie_vma *)
+             u_vector_head(&dev->zombie_vmas);
+       /* Wait for 3s (arbitrary timeout) */
+-      VkResult ret = tu_wait_fence(dev, dev->queues[0]->msm_queue_id,
+-                                   vma->fence, 3000000000);
++      for (unsigned q = 0; q < TU_ZOMBIE_VMA_QUEUES; q++) {
++         if (vma->fence[q] < 0)
++            continue;
++         VkResult ret = tu_wait_fence(dev, dev->queues[0][q].msm_queue_id,
++                                      vma->fence[q], 3000000000);
+ 
+-      if (ret != VK_SUCCESS)
+-         return ret;
++         if (ret != VK_SUCCESS)
++            return ret;
++      }
+    }
+ 
+    /* Clear the iova of all finished objects in first pass so the SET_IOVA
+@@ -473,18 +477,25 @@ tu_free_zombie_vma_locked(struct tu_device *dev, bool wait)
+     * the handles.  This avoids filling up the virtqueue with tiny messages,
+     * since each execbuf ends up needing to be page aligned.
+     */
+-   int last_signaled_fence = -1;
++   int last_signaled_fence[TU_ZOMBIE_VMA_QUEUES];
++   for (unsigned q = 0; q < TU_ZOMBIE_VMA_QUEUES; q++)
++      last_signaled_fence[q] = -1;
+    while (u_vector_length(&dev->zombie_vmas) > 0) {
+       struct tu_zombie_vma *vma = (struct tu_zombie_vma *)
+             u_vector_tail(&dev->zombie_vmas);
+-      if (vma->fence > last_signaled_fence) {
+-         VkResult ret =
+-            tu_wait_fence(dev, dev->queues[0]->msm_queue_id, vma->fence, 0);
++      VkResult ret = VK_SUCCESS;
++      for (unsigned q = 0; q < TU_ZOMBIE_VMA_QUEUES; q++) {
++         if (vma->fence[q] <= last_signaled_fence[q])
++            continue;
++         ret = tu_wait_fence(dev, dev->queues[0][q].msm_queue_id,
++                             vma->fence[q], 0);
+          if (ret != VK_SUCCESS)
+             break;
+ 
+-         last_signaled_fence = vma->fence;
++         last_signaled_fence[q] = vma->fence[q];
+       }
++      if (ret != VK_SUCCESS)
++         break;
+ 
+       u_vector_remove(&dev->zombie_vmas);
+ 
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 2617dd31..0bca5cbd 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -2976,7 +2976,10 @@ tu_shader_create(struct tu_device *dev,
+     * dEQP-VK.memory_model.message_passing.ext.u32.coherent.fence_atomic.atomicwrite.device.payload_local.image.guard_local.buffer.vert
+     */
+ 
+-   NIR_PASS(_, nir, nir_opt_acquire_release_barriers, SCOPE_QUEUE_FAMILY);
++   /* Workgroup, not queue family: the graphics family has two queues, and dropping a
++    * queue-family-scope barrier could be seen by the other queue.
++    */
++   NIR_PASS(_, nir, nir_opt_acquire_release_barriers, SCOPE_WORKGROUP);
+ 
+    /* This needs to happen before multiview lowering which rewrites store
+     * instructions of the position variable, so that we can just rewrite one

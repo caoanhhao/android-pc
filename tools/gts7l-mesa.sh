@@ -110,7 +110,7 @@ MESA_OPTS=(
     -Db_ndebug=true
     -Dplatforms=android -Dplatform-sdk-version="$API" -Dandroid-stub=true
     -Dandroid-libbacktrace=disabled -Dandroid-strict=true
-    -Dgallium-drivers=freedreno -Dvulkan-drivers=freedreno -Dfreedreno-kmds=msm
+    -Dgallium-drivers=freedreno,zink -Dvulkan-drivers=freedreno -Dfreedreno-kmds=msm
     -Degl=enabled -Dgles1=enabled -Dgles2=enabled -Dopengl=true
     -Degl-lib-suffix=_mesa -Dgles-lib-suffix=_mesa
     -Dllvm=disabled -Dvalgrind=disabled -Dlibunwind=disabled -Dzstd=disabled

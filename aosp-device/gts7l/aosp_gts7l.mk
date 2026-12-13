@@ -84,9 +84,12 @@ PRODUCT_PACKAGES += \
     libGLESv2_mesa \
     libgallium_dri \
     vulkan.freedreno
-# HWUI stays on GLES (skiagl) until Turnip is proven on the device.
+# Turnip draws the UI: HWUI (apps) and SurfaceFlinger's RenderEngine use Skia on Vulkan.
+# HWUI needs two queues in the graphics family, which Turnip has only with
+# tools/patches/aosp17-turnip-two-gfx-queues.patch (docs/gts7l.md §37).
 PRODUCT_VENDOR_PROPERTIES += \
-    debug.hwui.renderer=skiagl \
+    debug.hwui.renderer=skiavk \
+    debug.renderengine.backend=skiavkthreaded \
     ro.hardware.egl=mesa \
     ro.hardware.vulkan=freedreno
 # Turnip renders straight to system memory, without LRZ or UBWC: with GMEM binning, LRZ and
