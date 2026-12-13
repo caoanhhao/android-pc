@@ -1,5 +1,5 @@
 diff --git a/src/freedreno/vulkan/tu_util.cc b/src/freedreno/vulkan/tu_util.cc
-index e19d43bb..de2ac465 100644
+index e19d43bb..8b7d85f4 100644
 --- a/src/freedreno/vulkan/tu_util.cc
 +++ b/src/freedreno/vulkan/tu_util.cc
 @@ -13,6 +13,7 @@
@@ -10,35 +10,51 @@ index e19d43bb..de2ac465 100644
  #include "vk_enum_to_str.h"
  
  #include "tu_device.h"
-@@ -125,10 +126,39 @@ tu_env_deinit(void)
+@@ -125,10 +126,55 @@ tu_env_deinit(void)
        os_file_notifier_destroy(tu_debug_notifier);
  }
  
-+/* TU_DEBUG_APP="<process>=<flags>[;<process>=<flags>...]": TU_DEBUG flags for one process
-+ * only (its name, or its name followed by ":<subprocess>"), so a workaround for one app does
-+ * not slow down every other Vulkan client (on Android: debug.mesa.tu.debug.app).
++/* TU_DEBUG_APP="<process>/<flags>[;<process>/<flags>...]" ('=' works instead of '/', but not
++ * in an Android build property, whose value ends at a second '='): TU_DEBUG flags for one
++ * process only (its name, or its name followed by ":<subprocess>"), so a workaround for one
++ * app does not slow down every other Vulkan client (on Android: debug.mesa.tu.debug.app).
++ * The name is argv[0] from /proc/self/cmdline: Android apps are app_process64 forked from the
++ * zygote and renamed, which util_get_process_name() does not see.
 + */
 +static uint64_t
 +tu_env_app_flags(void)
 +{
 +   const char *opt = os_get_option("TU_DEBUG_APP");
-+   const char *proc = util_get_process_name();
-+   if (!opt || !proc)
++   if (!opt)
++      return 0;
++
++   char proc[256] = "";
++   FILE *f = fopen("/proc/self/cmdline", "re");
++   if (f) {
++      size_t n = fread(proc, 1, sizeof(proc) - 1, f);
++      proc[n] = '\0';
++      fclose(f);
++   }
++   if (!proc[0] && util_get_process_name())
++      snprintf(proc, sizeof(proc), "%s", util_get_process_name());
++   if (!proc[0])
 +      return 0;
 +
 +   uint64_t flags = 0;
 +   char *copy = strdup(opt);
 +   char *save = NULL;
 +   for (char *e = strtok_r(copy, ";", &save); e; e = strtok_r(NULL, ";", &save)) {
-+      char *eq = strchr(e, '=');
-+      if (!eq)
++      char *sep = strpbrk(e, "/=");
++      if (!sep)
 +         continue;
-+      *eq = '\0';
++      *sep = '\0';
 +      size_t n = strlen(e);
 +      if (n && !strncmp(proc, e, n) && (proc[n] == '\0' || proc[n] == ':'))
-+         flags |= parse_debug_string(eq + 1, tu_debug_options);
++         flags |= parse_debug_string(sep + 1, tu_debug_options);
 +   }
 +   free(copy);
++   if (flags)
++      mesa_logi("TU_DEBUG_APP: %s gets TU_DEBUG 0x%" PRIx64, proc, flags);
 +   return flags;
 +}
 +

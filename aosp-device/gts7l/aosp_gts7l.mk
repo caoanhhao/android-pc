@@ -103,7 +103,7 @@ PRODUCT_VENDOR_PROPERTIES += \
 # tools/patches/aosp17-turnip-debug-app.patch): with the UI and GLES (zink) on Turnip too,
 # sysmem rendering for every process cut GLES fill rate to a quarter (§37).
 PRODUCT_VENDOR_PROPERTIES += \
-    debug.mesa.tu.debug.app=com.netease.yyvn=sysmem,nolrz,noubwc
+    debug.mesa.tu.debug.app=com.netease.yyvn/sysmem,nolrz,noubwc
 # No ir3 shader preambles: a fragment shader whose preamble queries a texture size (getsize)
 # now and then hung the a650 on a full-screen downsample draw (docs/gts7l.md §30). No early
 # preambles either: the UBO-push preambles left over still ran early and the a650 hung the same

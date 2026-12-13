@@ -2541,9 +2541,9 @@ Found on the way:
 - **The Where Winds Meet workaround slowed everything**: `debug.mesa.tu.debug=sysmem,nolrz,noubwc`
   (§28) applied to every Turnip process. With GLES on zink, `glprobe` (below) gave a quarter of
   freedreno's fill rate; with Turnip's defaults zink is close to freedreno.
-  `tools/patches/aosp17-turnip-debug-app.patch` adds `TU_DEBUG_APP="<process>=<flags>[;...]"`
+  `tools/patches/aosp17-turnip-debug-app.patch` adds `TU_DEBUG_APP="<process>/<flags>[;...]"` (the process name from `/proc/self/cmdline`; a second `=` would end an Android build property value)
   (Android: `debug.mesa.tu.debug.app`), and the product sets
-  `debug.mesa.tu.debug.app=com.netease.yyvn=sysmem,nolrz,noubwc`, so only the game keeps it.
+  `debug.mesa.tu.debug.app=com.netease.yyvn/sysmem,nolrz,noubwc`, so only the game keeps it.
   The ir3 `nopreamble,noearlypreamble` flags (§30, §32) stay global: they are shader compiler
   flags and cost little.
 - **The 16 GB host**: since 2026-12-13 the host has 16 GB of RAM (32 GB before) and
