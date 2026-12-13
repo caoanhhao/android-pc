@@ -2510,7 +2510,69 @@ list of `firmware-name` values in the built DTB, and without `vendor.img` main-u
 needs the Odin package again (`GTS7L_STOCK_VENDOR`). After a change to `gts7l-firmware.sh` itself,
 run it by hand.
 
-Mesa needs the NDK (`/opt/android-ndk`, `ANDROID_NDK`), which is not installed on this host
-either (2026-12-02). `out/gts7l-mesa/prebuilt` (built 2026-11-23 by `77b3469`'s script; since
-then the script only gained its stamp line, and `aosp/external/mesa3d` is unmodified) was stamped
-by hand as built from main. A change to `gts7l-mesa.sh` needs the NDK again.
+Mesa needs the NDK (`/opt/android-ndk`, `ANDROID_NDK`) and meson. Both were removed from this
+host on 2026-11-27 and installed again (pacman `android-ndk` r30, `meson`) on 2026-12-13 for §37.
+
+## 37. Turnip is the GPU driver: UI on Skia Vulkan, GLES through zink (2026-12-13)
+
+Before: freedreno drove EGL/GLES (SurfaceFlinger's RenderEngine, HWUI `skiagl`, every GL app),
+Turnip only Vulkan games. Now every GPU client goes through Turnip:
+
+| Client | Path | Property |
+|---|---|---|
+| Apps (HWUI) | Skia on Vulkan | `debug.hwui.renderer=skiavk` |
+| SurfaceFlinger RenderEngine (all client composition; drm_hwcomposer only commits planes) | Skia on Vulkan, threaded | `debug.renderengine.backend=skiavkthreaded` |
+| EGL/GLES: boot animation, GL apps, Chrome/WebView GPU process, camera and video GL paths | Mesa's zink (gallium on Vulkan) on Turnip | `debug.mesa.loader.driver.override=zink` |
+| Vulkan apps | Turnip | `ro.hardware.vulkan=freedreno` |
+
+freedreno's gallium driver stays in `libgallium_dri.so` (Mesa is built with
+`-Dgallium-drivers=freedreno,zink`), unused unless a process starts with
+`debug.mesa.loader.driver.override` set to `msm` (to compare).
+
+Found on the way:
+
+- **HWUI aborted in every app** with `Assertion failed: queueProps[i].queueFamilyProperties.queueCount
+  < kRequestedQueueCount`: AOSP 17's HWUI asks for two queues in the graphics family (render
+  thread plus an AHardwareBuffer upload context on another thread), Turnip exposed one.
+  `tools/patches/aosp17-turnip-two-gfx-queues.patch` exposes two (each its own msm submitqueue),
+  limits `nir_opt_acquire_release_barriers` to workgroup scope as Mesa's own comment asks for
+  more than one queue, and makes the zombie-VMA bookkeeping (iova reuse in the set-iova path)
+  wait for the last fence of both queues instead of queue 0 only. RenderEngine needed nothing.
+- **The Where Winds Meet workaround slowed everything**: `debug.mesa.tu.debug=sysmem,nolrz,noubwc`
+  (§28) applied to every Turnip process. With GLES on zink, `glprobe` (below) gave a quarter of
+  freedreno's fill rate; with Turnip's defaults zink is close to freedreno.
+  `tools/patches/aosp17-turnip-debug-app.patch` adds `TU_DEBUG_APP="<process>=<flags>[;...]"`
+  (Android: `debug.mesa.tu.debug.app`), and the product sets
+  `debug.mesa.tu.debug.app=com.netease.yyvn=sysmem,nolrz,noubwc`, so only the game keeps it.
+  The ir3 `nopreamble,noearlypreamble` flags (§30, §32) stay global: they are shader compiler
+  flags and cost little.
+- **The 16 GB host**: since 2026-12-13 the host has 16 GB of RAM (32 GB before) and
+  `soong_build` needs about 15 GB. Builds now run with RAM minus 5 GB and 16 GB of swap
+  (docs/aosp-build.md) and `SOONG_GOMEMLIMIT=8GiB`; an analysis takes about 25 min.
+
+GLES, measured with [`docs/gts7l-hal/graphics-vkprobe/glprobe.c`](gts7l-hal/graphics-vkprobe/glprobe.c)
+(pbuffer 2560x1600, 8 blended full-screen quads per frame; 2000 small draws per frame), test
+build eng.caoanh.20261213.1101:
+
+| Driver | `GL_RENDERER` | Fill | Draw calls/s |
+|---|---|---|---|
+| freedreno | `FD650` | 9.00 Gpix/s | 4875 |
+| zink, Turnip `sysmem,nolrz,noubwc` | `zink Vulkan 1.3(Turnip Adreno (TM) 650 (MESA_TURNIP))` | 2.26 Gpix/s | 648 |
+| zink, Turnip defaults (what ships) | same | 7.47 Gpix/s | 4565 |
+
+Zink costs about 17% fill and 6% draw throughput against freedreno in this synthetic test, not
+clearly worse in use, so zink is the GLES driver.
+
+Checked on the tablet (test build eng.caoanh.20261213.1101, Turnip defaults set live):
+
+- boot, boot animation (GLES/zink, exits normally), lock screen, HyprBar/desktop;
+- `dumpsys SurfaceFlinger`: `RE Vulkan (Ganesh)`; `dumpsys gfxinfo`: `Pipeline=Skia (Vulkan)` for
+  SystemUI, the launcher, Settings, Camera;
+- Settings scrolled up and down 16 times: 592 frames, 0.51% janky, 50th/90th/99th 8/11/20 ms,
+  GPU 4/6/9 ms;
+- Camera2 preview, Gallery playing a 1080p30 H.264 file, Chrome (its GPU process maps
+  `libgallium_dri.so` and `vulkan.freedreno.so`: zink), all rendered right;
+- screen off and on: SurfaceFlinger keeps RE Vulkan, no crash (USB connected, so no real suspend);
+- no GPU hang, fault or recovery in `dmesg`, no native crash.
+
+Not checked: Artemis/Moonlight (not installed), a real suspend with the cable out.

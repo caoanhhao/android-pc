@@ -13,8 +13,8 @@ drm_hwcomposer statistics, screencap, frame stats, GPU clocks), not by the panel
 |---|---|
 | `android.hardware.graphics.allocator` (minigbm msm, `vendor.graphics.allocator`) | **Works** |
 | `android.hardware.graphics.composer3` (drm_hwcomposer, `vendor.hwcomposer-3`, card1) | **Partial**: every frame reaches KMS, but nothing is offloaded to DPU planes (all layers CLIENT) |
-| Mesa freedreno EGL/GLES 3.2 | **Works** |
-| Mesa Turnip Vulkan 1.3 | **Works** (driver loads, compute and AHardwareBuffer import verified); not yet used by any Android client |
+| Mesa freedreno EGL/GLES 3.2 | **Works**; since 2026-12-13 no longer the default GLES driver (zink on Turnip is, section 7) |
+| Mesa Turnip Vulkan 1.3 | **Works**; since 2026-12-13 it drives HWUI, SurfaceFlinger's RenderEngine and, through zink, GLES (section 7) |
 
 ## 1. Services and properties
 
@@ -255,6 +255,26 @@ available: 305000000 400000000 441600000 490000000 525000000 587000000 670000000
 No kernel GPU fault, hang or recovery after the run. Not covered: graphics pipelines and a
 Vulkan swapchain on an Android surface (no app on the image uses Vulkan; HWUI stays on
 `skiagl` by product choice).
+
+## 7. Turnip for everything (2026-12-13)
+
+Sections 1-5 were checked on 2026-11-25, when freedreno drove EGL/GLES. Since 2026-12-13
+(docs/gts7l.md §37) HWUI is `skiavk`, RenderEngine `skiavkthreaded` and GLES is Mesa's zink on
+Turnip (`debug.mesa.loader.driver.override=zink`). Evidence:
+
+```
+$ adb shell dumpsys SurfaceFlinger | grep "RE "
+ ------------RE Vulkan (Ganesh)----------
+$ adb shell dumpsys gfxinfo com.android.settings | grep Pipeline
+Pipeline=Skia (Vulkan)
+$ adb shell /data/local/tmp/glprobe 3        (graphics-vkprobe/glprobe.c)
+GL_RENDERER zink Vulkan 1.3(Turnip Adreno (TM) 650 (MESA_TURNIP))
+GL_VERSION OpenGL ES 3.2 Mesa 26.1.0-devel (git-875160ed32)
+clear readback 0,255,0,255 (ok)
+```
+
+`setprop debug.mesa.loader.driver.override msm` gives new processes freedreno's GLES again.
+Item 4 below (HWUI on Vulkan) is now the default.
 
 ## 6. Cần bạn tự kiểm tra
 

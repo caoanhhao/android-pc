@@ -33,3 +33,4 @@ aosp17-settings-sfps-enroll-desktop.patch	packages/apps/Settings
 aosp17-settings-udfps-enroll-landscape.patch	packages/apps/Settings
 aosp17-vold-pc-disk-guard.patch	system/vold
 aosp17-turnip-two-gfx-queues.patch	external/mesa3d
+aosp17-turnip-debug-app.patch	external/mesa3d

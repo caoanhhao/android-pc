@@ -99,9 +99,11 @@ PRODUCT_VENDOR_PROPERTIES += \
     ro.hardware.vulkan=freedreno
 # Turnip renders straight to system memory, without LRZ or UBWC: with GMEM binning, LRZ and
 # UBWC on, Where Winds Meet stopped a CPU core and the SoC reset while loading (docs/gts7l.md
-# §28). Costs GPU speed in every Vulkan app; not yet narrowed down to one of the three.
+# §28). Not yet narrowed down to one of the three. Only for the game (TU_DEBUG_APP,
+# tools/patches/aosp17-turnip-debug-app.patch): with the UI and GLES (zink) on Turnip too,
+# sysmem rendering for every process cut GLES fill rate to a quarter (§37).
 PRODUCT_VENDOR_PROPERTIES += \
-    debug.mesa.tu.debug=sysmem,nolrz,noubwc
+    debug.mesa.tu.debug.app=com.netease.yyvn=sysmem,nolrz,noubwc
 # No ir3 shader preambles: a fragment shader whose preamble queries a texture size (getsize)
 # now and then hung the a650 on a full-screen downsample draw (docs/gts7l.md §30). No early
 # preambles either: the UBO-push preambles left over still ran early and the a650 hung the same

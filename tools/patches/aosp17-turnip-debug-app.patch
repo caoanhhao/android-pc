@@ -1,0 +1,53 @@
+diff --git a/src/freedreno/vulkan/tu_util.cc b/src/freedreno/vulkan/tu_util.cc
+index e19d43bb..de2ac465 100644
+--- a/src/freedreno/vulkan/tu_util.cc
++++ b/src/freedreno/vulkan/tu_util.cc
+@@ -13,6 +13,7 @@
+ #include "util/timespec.h"
+ #include "util/os_file_notify.h"
+ #include "util/os_file.h"
++#include "util/u_process.h"
+ #include "vk_enum_to_str.h"
+ 
+ #include "tu_device.h"
+@@ -125,10 +126,39 @@ tu_env_deinit(void)
+       os_file_notifier_destroy(tu_debug_notifier);
+ }
+ 
++/* TU_DEBUG_APP="<process>=<flags>[;<process>=<flags>...]": TU_DEBUG flags for one process
++ * only (its name, or its name followed by ":<subprocess>"), so a workaround for one app does
++ * not slow down every other Vulkan client (on Android: debug.mesa.tu.debug.app).
++ */
++static uint64_t
++tu_env_app_flags(void)
++{
++   const char *opt = os_get_option("TU_DEBUG_APP");
++   const char *proc = util_get_process_name();
++   if (!opt || !proc)
++      return 0;
++
++   uint64_t flags = 0;
++   char *copy = strdup(opt);
++   char *save = NULL;
++   for (char *e = strtok_r(copy, ";", &save); e; e = strtok_r(NULL, ";", &save)) {
++      char *eq = strchr(e, '=');
++      if (!eq)
++         continue;
++      *eq = '\0';
++      size_t n = strlen(e);
++      if (n && !strncmp(proc, e, n) && (proc[n] == '\0' || proc[n] == ':'))
++         flags |= parse_debug_string(eq + 1, tu_debug_options);
++   }
++   free(copy);
++   return flags;
++}
++
+ static void
+ tu_env_init_once(void)
+ {
+-   tu_env.start_debug = tu_env.debug = parse_debug_string(os_get_option("TU_DEBUG"), tu_debug_options);
++   tu_env.start_debug = tu_env.debug =
++      parse_debug_string(os_get_option("TU_DEBUG"), tu_debug_options) | tu_env_app_flags();
+ 
+    if (TU_DEBUG(STARTUP))
+       mesa_logi("TU_DEBUG=0x%" PRIx64, tu_env.debug.load());
