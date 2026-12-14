@@ -73,7 +73,8 @@ class Desktop private constructor(context: Context) {
         override fun onDispatch(name: String, arg: String) {
             handler.post {
                 when (name) {
-                    "launcher" -> launcherOn(focusedDisplay()).toggle()
+                    // The shell names the display (the pointer's, or `ondisplay`'s).
+                    "launcher" -> toggleLauncherOn(arg.trim().toIntOrNull() ?: focusedDisplay())
                     "overview", "hyprexpo:expo" -> overview.toggle()
                     "lua" -> lua.callBind(arg)
                     "bar" -> allBars().forEach { it.dispatch(arg.trim()) }
@@ -126,7 +127,7 @@ class Desktop private constructor(context: Context) {
                     KeyGestureEvent.KEY_GESTURE_TYPE_RECENT_APPS -> if (complete) {
                         tabBind(setOf(Mod.SUPER))?.let { runBind(it) } ?: overview.toggle()
                     }
-                    KeyGestureEvent.KEY_GESTURE_TYPE_ALL_APPS -> if (complete) launcherOn(focusedDisplay()).toggle()
+                    KeyGestureEvent.KEY_GESTURE_TYPE_ALL_APPS -> if (complete) toggleLauncher()
                 }
             }
         }
@@ -207,6 +208,34 @@ class Desktop private constructor(context: Context) {
     }
 
     fun allBars(): List<Bar> = listOf(bar) + externalBars.values
+
+    /**
+     * Opens or closes the launcher on the display the pointer is on: the shell knows which one
+     * and answers with the `launcher <display>` dispatcher; without the shell, on the focused one.
+     */
+    fun toggleLauncher() {
+        if (shell != null) dispatch("launcher") else toggleLauncherOn(focusedDisplay())
+    }
+
+    /** Toggles the launcher on [displayId]; one open on another display closes. */
+    private fun toggleLauncherOn(displayId: Int) {
+        val target = launcherOn(displayId)
+        (listOf(launcher) + externalLaunchers.values).filter { it !== target }.forEach { it.hide() }
+        target.toggle()
+    }
+
+    /**
+     * Starts [app] on [displayId] through the shell's `exec`, which first gives an external
+     * display without an active workspace one (else WindowManager may send the launch to the
+     * tablet); without the shell, directly.
+     */
+    fun launch(app: App, displayId: Int) {
+        if (shell != null) {
+            dispatch("ondisplay", "$displayId exec ${app.component.flattenToShortString()}")
+        } else {
+            apps.launch(app, displayId)
+        }
+    }
 
     /** The app launcher on [displayId]: the default display's, or one of its own on another. */
     fun launcherOn(displayId: Int): AppLauncher {

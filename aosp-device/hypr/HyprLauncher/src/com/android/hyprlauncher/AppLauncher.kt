@@ -167,7 +167,7 @@ class AppLauncher(private val desktop: Desktop, val display: Display = desktop.d
     private fun launchSelected() {
         val app = matches.getOrNull(selected) ?: return
         hide()
-        desktop.apps.launch(app, display.displayId)
+        desktop.launch(app, display.displayId)
     }
 
     private inner class Adapter : BaseAdapter() {

@@ -1,6 +1,7 @@
 package com.android.systemui.wmshell
 
 import android.app.ActivityManager.RunningTaskInfo
+import android.app.ActivityOptions
 import android.app.ActivityTaskManager.INVALID_TASK_ID
 import android.app.ActivityTaskManager
 import android.app.KeyguardManager
@@ -144,7 +145,7 @@ class HyprTileController(
     private val mainExecutor: ShellExecutor,
     private val snapController: SnapController,
     private val mixedHandler: Optional<DesktopMixedTransitionHandler>,
-    inputManager: InputManager,
+    private val inputManager: InputManager,
     private val decorViewModel: Optional<DesktopModeWindowDecorViewModel>,
     private val displayImeController: DisplayImeController,
 ) : Transitions.TransitionHandler, Transitions.TransitionObserver {
@@ -1011,9 +1012,9 @@ class HyprTileController(
      * Runs a Hyprland dispatcher: `workspace N`, `movetoworkspace N`, `movefocus l|r|u|d`,
      * `movewindow l|r|u|d`, `togglefloating`/`setfloating`/`settiled [taskid:N]`,
      * `pin [toggle|on|off] [taskid:N]`, `resizeactive`/`moveactive [exact] X Y`, `togglesplit`,
-     * `fullscreen [0|1]`, `killactive`, `exec <package>`. Workspace arguments may be relative
-     * (`e+1`, `-1`). Must be called on Shell's main thread. Returns false for an unknown
-     * dispatcher or a bad argument.
+     * `fullscreen [0|1]`, `killactive`, `exec <package|component>`. Workspace arguments may be
+     * relative (`e+1`, `-1`). Must be called on Shell's main thread. Returns false for an
+     * unknown dispatcher or a bad argument.
      */
     fun dispatch(name: String, arg: String = ""): Boolean {
         Log.d(TAG, "dispatch $name $arg")
@@ -1089,7 +1090,10 @@ class HyprTileController(
             in HyprSystemActions.NAMES -> return HyprSystemActions.dispatch(name, arg)
             "zoom" -> return zoom.dispatch(arg)
             // Run by HyprLauncher (rofi-like launcher, hyprexpo-like overview, Lua functions, the bar).
-            "launcher", "overview", "hyprexpo:expo", "lua", "bar" ->
+            // The launcher opens on the display the pointer is on (`launcher <display>`).
+            "launcher" -> return launcherDispatch?.invoke(name, arg.trim().ifEmpty { "${launchDisplayId()}" })
+                ?: false
+            "overview", "hyprexpo:expo", "lua", "bar" ->
                 return launcherDispatch?.invoke(name, arg) ?: false
             // Host-only functions (E11): system keys, display modes; reload and wallpaper are
             // HyprLauncher's.
@@ -2282,37 +2286,96 @@ class HyprTileController(
      * the next window [packageName] opens (within [EXEC_RULE_TIMEOUT_MS]).
      */
     private fun exec(command: String) {
-        var packageName = command
-        if (command.startsWith("[")) {
+        var target = command
+        val rules = if (command.startsWith("[")) {
             val end = command.indexOf(']')
             if (end < 0) {
                 Log.w(TAG, "exec: unterminated rules in $command")
                 return
             }
-            packageName = command.substring(end + 1).trim()
-            for (r in command.substring(1, end).split(';').map { it.trim() }.filter { it.isNotEmpty() }) {
-                val words = r.split(Regex("\\s+"))
-                val n = words.getOrNull(1)?.toIntOrNull()
-                val rule = execRules[packageName]?.first ?: WindowRule(name = "exec",
-                    matchClass = "^${Regex.escape(packageName)}$")
-                if (words[0] == "workspace" && n != null && n >= 1) {
-                    execRules[packageName] = rule.copy(workspace = n, silent = words.getOrNull(2) == "silent") to
-                        SystemClock.uptimeMillis()
-                } else if (words[0] == "float" || words[0] == "tile") {
-                    // E11: `[float]` (Hyprland's exec rule), checked when the window opens.
-                    execRules[packageName] = rule.copy(float = words[0] == "float") to SystemClock.uptimeMillis()
-                } else {
-                    Log.w(TAG, "exec: rule '$r' is ignored")
-                }
+            target = command.substring(end + 1).trim()
+            command.substring(1, end)
+        } else {
+            ""
+        }
+        // A component (`exec com.example/.Main`, HyprLauncher's app launcher) or a package.
+        val component = ComponentName.unflattenFromString(target)
+        val packageName = component?.packageName ?: target
+        for (r in rules.split(';').map { it.trim() }.filter { it.isNotEmpty() }) {
+            val words = r.split(Regex("\\s+"))
+            val n = words.getOrNull(1)?.toIntOrNull()
+            val rule = execRules[packageName]?.first ?: WindowRule(name = "exec",
+                matchClass = "^${Regex.escape(packageName)}$")
+            if (words[0] == "workspace" && n != null && n >= 1) {
+                execRules[packageName] = rule.copy(workspace = n, silent = words.getOrNull(2) == "silent") to
+                    SystemClock.uptimeMillis()
+            } else if (words[0] == "float" || words[0] == "tile") {
+                // E11: `[float]` (Hyprland's exec rule), checked when the window opens.
+                execRules[packageName] = rule.copy(float = words[0] == "float") to SystemClock.uptimeMillis()
+            } else {
+                Log.w(TAG, "exec: rule '$r' is ignored")
             }
         }
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName)
+        val intent = if (component != null) {
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(component)
+                .addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        } else {
+            context.packageManager.getLaunchIntentForPackage(packageName)
+        }
         if (intent == null) {
             Log.w(TAG, "exec: no launcher activity in $packageName")
             return
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivityAsUser(intent, UserHandle.of(repository.userId))
+        val displayId = launchDisplayId()
+        withActiveDesk(displayId) {
+            Log.d(TAG, "exec ${intent.component ?: packageName} on display $displayId")
+            val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
+            try {
+                context.startActivityAsUser(intent, options.toBundle(), UserHandle.of(repository.userId))
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "exec ${intent.component ?: packageName}: $e")
+            }
+        }
+    }
+
+    /**
+     * Where `exec`, the launcher and its apps open (docs/gts7l-usbc-hub.md, "The hypr desktop
+     * on an external display"): the `ondisplay` display, else the display the mouse pointer is
+     * on (Hyprland's focused monitor follows the cursor), else the focused one. An empty
+     * external desktop has no focused window, so the focus alone would always pick the tablet.
+     */
+    internal fun launchDisplayId(): Int = displayOverride ?: pointerDisplayId() ?: focusedDisplayId()
+
+    /** The display the mouse pointer is on, or null without a mouse. */
+    private fun pointerDisplayId(): Int? =
+        (listOf(DEFAULT_DISPLAY) + otherDisplays()).firstOrNull { id ->
+            runCatching { inputManager.getCursorPosition(id) }.getOrNull() != null
+        }
+
+    /**
+     * Runs [block] once [displayId] has an active workspace. Hyprland shows a workspace on every
+     * monitor, but Shell leaves the desk of an external display inactive after it connects or
+     * comes back from mirroring, and WindowManager then sends launches for that display to the
+     * launch root it had before: a desk that went to the tablet (`am start --display 2` opened
+     * on display 0). Activating the lowest workspace sets the display's launch root again.
+     */
+    private fun withActiveDesk(displayId: Int, block: () -> Unit) {
+        val controller = desktopTasksController.orElse(null)
+        if (displayId == DEFAULT_DISPLAY || controller == null || !userRepositories.isPresent ||
+            displayId in creatingDesks ||
+            repository.getActiveDeskId(displayId) != null || fullscreenTop(displayId) != null ||
+            displayController.getDisplayLayout(displayId) == null
+        ) {
+            block()
+            return
+        }
+        val n = workspaces(displayId).numbers.minOrNull() ?: 1
+        withWorkspaceDesk(displayId, n) { deskId ->
+            Log.d(TAG, "display $displayId has no active workspace: activating $n (desk $deskId)")
+            controller.activateDesk(deskId, repository.userId, enterReason = EnterReason.KEYBOARD_SHORTCUT_ENTER)
+            block()
+        }
     }
 
     /**
