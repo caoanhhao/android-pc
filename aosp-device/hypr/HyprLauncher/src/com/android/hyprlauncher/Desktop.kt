@@ -235,7 +235,7 @@ class Desktop private constructor(context: Context) {
             d.displayId != Display.DEFAULT_DISPLAY && d.isValid &&
                 (d.flags and Display.FLAG_PRIVATE) == 0 &&
                 runCatching {
-                    WindowManagerGlobal.getWindowManagerService().shouldShowSystemDecors(d.displayId)
+                    WindowManagerGlobal.getWindowManagerService()?.shouldShowSystemDecors(d.displayId) == true
                 }.getOrDefault(false)
         }.associateBy { it.displayId }
         for (id in externalBars.keys - wanted.keys) {
