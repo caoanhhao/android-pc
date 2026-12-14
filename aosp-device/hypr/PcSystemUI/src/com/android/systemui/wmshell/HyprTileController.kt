@@ -16,6 +16,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.graphics.PointF
 import android.graphics.Rect
+import android.graphics.RectF
 import android.hardware.input.InputManager
 import android.hardware.input.InputManagerGlobal
 import android.os.Bundle
@@ -78,6 +79,7 @@ import com.android.hyprtile.SpecialWorkspaces
 import com.android.hyprtile.specialName
 import com.android.systemui.hypr.HyprHostActions
 import com.android.systemui.hypr.HyprSystemActions
+import com.android.wm.shell.RootTaskDisplayAreaOrganizer
 import com.android.wm.shell.ShellTaskOrganizer
 import com.android.wm.shell.common.DisplayController
 import com.android.wm.shell.common.DisplayImeController
@@ -155,6 +157,7 @@ class HyprTileController(
     private val inputManager: InputManager,
     private val decorViewModel: Optional<DesktopModeWindowDecorViewModel>,
     private val displayImeController: DisplayImeController,
+    private val rootTdaOrganizer: RootTaskDisplayAreaOrganizer,
 ) : Transitions.TransitionHandler, Transitions.TransitionObserver {
 
     /**
@@ -303,21 +306,22 @@ class HyprTileController(
         val right: Boolean,
         val bottom: Boolean,
         val leash: SurfaceControl?,
+        /** The other displays the window can be dragged onto (shown there by [mirror]). */
+        val otherDisplays: Set<Int>,
     ) {
         var lastDx = 0
         var lastDy = 0
         var current = Rect(bounds)
+        /** Draws the window on the other displays it overlaps while it is moved. */
+        var mirror: HyprDragMirror? = null
     }
 
     /**
-     * A window a drag carried onto another display: the move is a transition, and the drag goes
-     * on (from where the pointer is then) once it finished.
+     * A window dropped on another display: the move is a transition, and the drag's [mirror]
+     * goes when it starts (the task is then drawn on the new display).
      */
-    private class CrossingDrag(val taskId: Int, val displayId: Int) {
+    private class CrossingDrag(val taskId: Int, val displayId: Int, val mirror: HyprDragMirror?) {
         var transition: IBinder? = null
-        /** Where the pointer is on [displayId], null while it is elsewhere. */
-        var at: PointF? = null
-        var up = false
     }
     private var crossing: CrossingDrag? = null
 
@@ -791,6 +795,11 @@ class HyprTileController(
         startTransaction: SurfaceControl.Transaction,
         finishTransaction: SurfaceControl.Transaction,
     ) {
+        crossing?.takeIf { it.transition == transition }?.let { c ->
+            // The moved task shows on its new display from this transaction on.
+            crossing = null
+            c.mirror?.dispose(startTransaction)
+        }
         if (!enabled || transition in ownChanges || info.type != TRANSIT_CHANGE) return
         if (info.changes.any { it.hasFlags(FLAG_IS_DISPLAY) }) return
         val tasks = info.changes.filter { it.taskInfo != null }
@@ -826,7 +835,7 @@ class HyprTileController(
     override fun onTransitionFinished(transition: IBinder, aborted: Boolean) {
         crossing?.takeIf { it.transition == transition }?.let { c ->
             crossing = null
-            if (!c.up && !aborted) resumeDrag(c, CROSS_RESUME_TRIES)
+            c.mirror?.let { m -> SurfaceControl.Transaction().also { m.dispose(it) }.apply() }
         }
         edgeResizes.remove(transition)?.let { (task, now) -> if (!aborted) onEdgeResize(task, now) }
         ownChanges -= transition
@@ -2731,6 +2740,7 @@ class HyprTileController(
             right = x >= b.exactCenterX(),
             bottom = y >= b.exactCenterY(),
             leash = decorations.surfaceOf(task.taskId),
+            otherDisplays = if (resize) emptySet() else desktopDisplays() - task.displayId,
         )
         Log.d(TAG, "drag ${if (resize) "resize" else "move"} task ${task.taskId} from $b")
     }
@@ -2741,33 +2751,33 @@ class HyprTileController(
      * display's space; past its edges the pointer is on another display.
      */
     fun mouseMove(x: Float, y: Float, displayId: Int? = null) {
-        crossing?.let { c ->
-            if (displayId != null) c.at = pointerAt(displayId, x, y)?.takeIf { it.first == c.displayId }?.second
-            return
-        }
+        if (crossing != null) return
         val d = mouseDrag ?: return
         var px = x
         var py = y
         if (displayId != null && !d.resize) {
             val at = pointerAt(displayId, x, y)
             if (at != null) {
-                if (at.first != d.task.displayId) {
-                    crossTo(d, at.first, at.second)
-                    return
+                val local = if (at.first == d.task.displayId) at.second
+                    else pointerOnStart(d, at.first, at.second)
+                if (local != null) {
+                    px = local.x
+                    py = local.y
                 }
-                px = at.second.x
-                py = at.second.y
             }
         }
-        val dx = (px - d.x0).toInt()
-        val dy = (py - d.y0).toInt()
+        val dx = (px - d.x0).roundToInt()
+        val dy = (py - d.y0).roundToInt()
         if (!d.resize) {
             // Moving follows the pointer on the surface; bounds change when the button is up.
+            // Past a display edge the window shows on both sides (HyprDragMirror).
             val leash = d.leash ?: return
             val p = d.task.positionInParent
-            SurfaceControl.Transaction().setPosition(leash, (p.x + dx).toFloat(), (p.y + dy).toFloat())
-                .apply()
+            val t = SurfaceControl.Transaction()
+                .setPosition(leash, (p.x + dx).toFloat(), (p.y + dy).toFloat())
             d.current = Rect(d.bounds).apply { offset(dx, dy) }
+            mirrorDrag(d, t)
+            t.apply()
             return
         }
         // Resizing lands when the button is up, in one animated transition: bounds changed
@@ -2788,10 +2798,7 @@ class HyprTileController(
 
     /** The button is up (or the gesture was cancelled): the window lands. */
     fun mouseUp(x: Float, y: Float, cancelled: Boolean, displayId: Int? = null) {
-        crossing?.let {
-            it.up = true
-            return
-        }
+        if (crossing != null) return
         val d = mouseDrag ?: return
         var x = x
         var y = y
@@ -2800,7 +2807,6 @@ class HyprTileController(
                 if (on != d.task.displayId) {
                     // Dropped on another display: the window lands there.
                     crossTo(d, on, p)
-                    crossing?.up = true
                     return
                 }
                 x = p.x
@@ -2808,6 +2814,7 @@ class HyprTileController(
             }
         }
         mouseDrag = null
+        d.mirror?.let { m -> SurfaceControl.Transaction().also { m.dispose(it) }.apply() }
         val id = d.task.taskId
         val deskId = repository.getDeskIdForTask(id) ?: return
         if (d.resize) {
@@ -2872,10 +2879,10 @@ class HyprTileController(
     }
 
     /**
-     * A drag took [d]'s window onto [displayId], the pointer at [p] there: the window moves to
-     * that display's active workspace now, as in Hyprland, with the point it was grabbed by
-     * under the pointer (a floating one) or next to the tiled window under it (a tiled one).
-     * The drag goes on there once the move landed ([resumeDrag]).
+     * [d]'s window was dropped on [displayId], the pointer at [p] there: the window moves to
+     * that display's active workspace, as in Hyprland, with the point it was grabbed by under
+     * the pointer (a floating one) or next to the tiled window under it (a tiled one). Until
+     * then the drag showed it on both displays ([mirrorDrag]).
      */
     private fun crossTo(d: MouseDrag, displayId: Int, p: PointF) {
         val b = d.bounds
@@ -2884,38 +2891,56 @@ class HyprTileController(
             ((d.y0 - b.top) / maxOf(1, b.height())).coerceIn(0f, 1f),
         )
         mouseDrag = null
-        val c = CrossingDrag(d.task.taskId, displayId).also { it.at = p }
+        val c = CrossingDrag(d.task.taskId, displayId, d.mirror)
         crossing = c
-        Log.d(TAG, "drag carries task ${d.task.taskId} to display $displayId at ${p.x},${p.y}")
+        Log.d(TAG, "drag drops task ${d.task.taskId} on display $displayId at ${p.x},${p.y}")
         if (!moveToDisplay(listOf(d.task), displayId, at = p, grab = grab, silent = false) { c.transition = it }) {
             crossing = null
             // Not moved: the window goes back to where it was.
+            val t = SurfaceControl.Transaction()
             d.leash?.let { leash ->
                 val pos = d.task.positionInParent
-                SurfaceControl.Transaction().setPosition(leash, pos.x.toFloat(), pos.y.toFloat()).apply()
+                t.setPosition(leash, pos.x.toFloat(), pos.y.toFloat())
             }
+            d.mirror?.dispose(t)
+            t.apply()
             return
         }
         // A move that waits for a desk to be made has no transition yet; one that never starts
-        // must not hold the pointer.
-        mainExecutor.executeDelayed({ if (crossing === c && c.transition == null) crossing = null },
-            CROSS_TIMEOUT_MS)
+        // must not hold the pointer, nor leave the mirror.
+        mainExecutor.executeDelayed({
+            if (crossing === c && c.transition == null) {
+                crossing = null
+                c.mirror?.let { m -> SurfaceControl.Transaction().also { m.dispose(it) }.apply() }
+            }
+        }, CROSS_TIMEOUT_MS)
     }
 
-    /** The move [c] landed: the drag goes on from where the pointer is on the new display. */
-    private fun resumeDrag(c: CrossingDrag, tries: Int) {
-        mainExecutor.executeDelayed({
-            val task = taskOrganizer.getRunningTaskInfo(c.taskId)
-            if (task == null || task.displayId != c.displayId) {
-                // The task info catches up with the transition a little later.
-                if (task != null && tries > 0) resumeDrag(c, tries - 1)
-                return@executeDelayed
-            }
-            if (c.up || mouseDrag != null || crossing != null) return@executeDelayed
-            val at = c.at ?: runCatching { inputManager.getCursorPosition(c.displayId) }.getOrNull()
-                ?: return@executeDelayed
-            startDrag(task, at.x, at.y, resize = false)
-        }, CROSS_RESUME_DELAY_MS)
+    /**
+     * The pointer is at [p] on display [on], not the one [d] started on: where it is in the
+     * start display's space (past its edges), through the global dp of the display topology.
+     */
+    private fun pointerOnStart(d: MouseDrag, on: Int, p: PointF): PointF? {
+        val from = displayController.getDisplayLayout(on) ?: return null
+        val start = displayController.getDisplayLayout(d.task.displayId) ?: return null
+        if (from.globalBoundsDp().isEmpty || start.globalBoundsDp().isEmpty) return null
+        val dp = from.localPxToGlobalDp(p.x, p.y)
+        return start.globalDpToLocalPx(dp.x, dp.y)
+    }
+
+    /** Shows [d]'s window, now at [MouseDrag.current], on the other displays it overlaps. */
+    private fun mirrorDrag(d: MouseDrag, t: SurfaceControl.Transaction) {
+        if (d.otherDisplays.isEmpty()) return
+        val leash = d.leash ?: return
+        val start = displayController.getDisplayLayout(d.task.displayId) ?: return
+        if (start.globalBoundsDp().isEmpty) return
+        val c = d.current
+        val topLeft = start.localPxToGlobalDp(c.left, c.top)
+        val boundsDp = RectF(topLeft.x, topLeft.y,
+            topLeft.x + start.pxToDp(c.width()), topLeft.y + start.pxToDp(c.height()))
+        val mirror = d.mirror ?: HyprDragMirror(displayController, rootTdaOrganizer, leash,
+            d.task.displayId).also { d.mirror = it }
+        mirror.update(boundsDp, d.otherDisplays, t)
     }
 
     /** The displays desktop windows can go to: those with desks, in the display topology. */
@@ -3311,9 +3336,6 @@ class HyprTileController(
         const val SYNC_DELAY_MS = 100L
         /** How long a drag onto another display waits for its move to start. */
         const val CROSS_TIMEOUT_MS = 1_000L
-        /** After the move landed, the drag goes on in this many ms (retried a few times). */
-        const val CROSS_RESUME_DELAY_MS = 50L
-        const val CROSS_RESUME_TRIES = 10
         /** Focus follows the mouse once the pointer rests this long ... */
         const val HOVER_DELAY_MS = 60L
         /** ... or has been moving this long. */

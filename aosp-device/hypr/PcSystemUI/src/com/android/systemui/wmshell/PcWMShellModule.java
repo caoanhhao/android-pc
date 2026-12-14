@@ -3,6 +3,7 @@ package com.android.systemui.wmshell;
 import android.content.Context;
 import android.hardware.input.InputManager;
 
+import com.android.wm.shell.RootTaskDisplayAreaOrganizer;
 import com.android.wm.shell.ShellTaskOrganizer;
 import com.android.wm.shell.common.DisplayController;
 import com.android.wm.shell.common.DisplayImeController;
@@ -60,11 +61,12 @@ public abstract class PcWMShellModule {
             Optional<DesktopMixedTransitionHandler> mixedHandler,
             InputManager inputManager,
             Optional<DesktopModeWindowDecorViewModel> decorViewModel,
-            DisplayImeController displayImeController) {
+            DisplayImeController displayImeController,
+            RootTaskDisplayAreaOrganizer rootTdaOrganizer) {
         return new HyprTileController(context, shellInit, transitions, taskOrganizer, displayController,
                 userRepositories, desktopTasksController, deskSwitchTransitionHandler,
                 focusTransitionObserver, shellKeyGestureHandler, mainExecutor, snapController,
-                mixedHandler, inputManager, decorViewModel, displayImeController);
+                mixedHandler, inputManager, decorViewModel, displayImeController, rootTdaOrganizer);
     }
 
     @WMSingleton
