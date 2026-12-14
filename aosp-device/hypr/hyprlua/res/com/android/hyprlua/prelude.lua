@@ -253,8 +253,13 @@ local window = namespace("hl.dsp.window", {
       return dsp(silent and "movetoworkspacesilent" or "movetoworkspace", t.workspace)
     end
     if t.direction ~= nil then return dsp("movewindow", dir(t.direction, 2)) end
+    -- A monitor: "l"/"r"/"u"/"d", "+1"/"-1", a display id or "DISPLAY-<id>".
+    if t.monitor ~= nil then
+      local silent = t.silent or t.follow == false
+      return dsp("movewindow", "mon:" .. tostring(t.monitor) .. (silent and " silent" or ""))
+    end
     if t.x ~= nil or t.y ~= nil then return dsp("moveactive", xy(t, 2)) end
-    error("hl.dsp.window.move needs workspace =, direction = or x =, y =", 2)
+    error("hl.dsp.window.move needs workspace =, direction =, monitor = or x =, y =", 2)
   end,
   swap = function(t)
     if type(t) ~= "table" then error("hl.dsp.window.swap({ direction = 'left' } or { next = true })", 2) end
@@ -322,9 +327,10 @@ hl.dsp = namespace("hl.dsp", {
     -- Workspaces are per display here: on_current_monitor changes nothing.
     if t.workspace ~= nil then return dsp("workspace", t.workspace) end
     if t.window ~= nil then return dsp("focuswindow", window_sel(t.window, 2)) end
+    if t.monitor ~= nil then return dsp("focusmonitor", tostring(t.monitor)) end
     if t.urgent_or_last then return dsp("focusurgentorlast") end
     if t.last then return dsp("focuscurrentorlast") end
-    error("hl.focus: unrecognized arguments. Expected one of: direction, workspace, window, urgent_or_last, last", 2)
+    error("hl.focus: unrecognized arguments. Expected one of: direction, workspace, window, monitor, urgent_or_last, last", 2)
   end,
   layout = function(msg)
     if msg == "togglesplit" then return dsp("togglesplit") end

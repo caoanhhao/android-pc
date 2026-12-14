@@ -9,6 +9,8 @@ import com.android.hyprtile.CaptionMode
 import com.android.hyprtile.AltTabMode
 import com.android.hyprtile.BarVisibility
 import com.android.hyprtile.DISPATCHERS
+import com.android.hyprtile.MonitorSelector
+import com.android.hyprtile.MoveWindowArg
 import com.android.hyprtile.clampZoom
 import com.android.hyprtile.parsePin
 import com.android.hyprtile.parseZoom
@@ -784,7 +786,10 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
                     } else {
                         null
                     }
-                "movefocus", "movewindow" -> if (Direction.parse(a) == null) "bad direction '$a'" else null
+                "movefocus" -> if (Direction.parse(a) == null) "bad direction '$a'" else null
+                "movewindow" -> if (MoveWindowArg.parse(a) == null) "bad direction or monitor '$a'" else null
+                "movecurrentworkspacetomonitor", "focusmonitor" ->
+                    if (MonitorSelector.parse(a) == null) "bad monitor '$a'" else null
                 "fullscreen" -> if (a !in setOf("", "0", "1")) "fullscreen takes 0 or 1" else null
                 "exec" -> if (a.isEmpty()) "exec needs a package name" else null
                 "execr" -> if (a.isEmpty()) "execr needs a shell command" else null

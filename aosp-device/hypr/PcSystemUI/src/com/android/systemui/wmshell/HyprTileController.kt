@@ -14,6 +14,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.graphics.PointF
 import android.graphics.Rect
 import android.hardware.input.InputManager
 import android.hardware.input.InputManagerGlobal
@@ -23,6 +24,7 @@ import android.os.SystemClock
 import android.os.SystemProperties
 import android.os.UserHandle
 import android.util.Log
+import android.view.Display
 import android.view.Display.DEFAULT_DISPLAY
 import android.view.Display.INVALID_DISPLAY
 import android.view.InputDevice
@@ -52,6 +54,9 @@ import com.android.hyprtile.HyprTile
 import com.android.hyprtile.Insets
 import com.android.hyprtile.Coord
 import com.android.hyprtile.LayoutKind
+import com.android.hyprtile.MonitorSelector
+import com.android.hyprtile.MoveWindowArg
+import com.android.hyprtile.pickMonitor
 import com.android.hyprtile.Switch
 import com.android.hyprtile.TileConfig
 import com.android.hyprtile.WindowRule
@@ -96,6 +101,8 @@ import com.android.wm.shell.transition.Transitions
 import com.android.wm.shell.transition.Transitions.TransitionFinishCallback
 import com.android.wm.shell.windowdecor.DesktopModeWindowDecorViewModel
 import java.util.Optional
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Dynamic tiling of desktop tasks with [HyprTile] (Phase D1, docs/hypr-desktop.md).
@@ -302,6 +309,18 @@ class HyprTileController(
         var current = Rect(bounds)
     }
 
+    /**
+     * A window a drag carried onto another display: the move is a transition, and the drag goes
+     * on (from where the pointer is then) once it finished.
+     */
+    private class CrossingDrag(val taskId: Int, val displayId: Int) {
+        var transition: IBinder? = null
+        /** Where the pointer is on [displayId], null while it is elsewhere. */
+        var at: PointF? = null
+        var up = false
+    }
+    private var crossing: CrossingDrag? = null
+
     init {
         shellInit.addInitCallback(::onInit, this)
     }
@@ -315,7 +334,15 @@ class HyprTileController(
         transitions.addHandler(this)
         transitions.registerObserver(this)
         decorations.install()
-        mouse.start()
+        // Mouse binds on every display a desktop can be on (the tablet's and external ones).
+        displayController.addDisplayWindowListener(object : DisplayController.OnDisplaysChangedListener {
+            override fun onDisplayAdded(displayId: Int) {
+                val type = displayController.getDisplay(displayId)?.type
+                if (type == Display.TYPE_INTERNAL || type == Display.TYPE_EXTERNAL) mouse.start(displayId)
+            }
+
+            override fun onDisplayRemoved(displayId: Int) = mouse.stop(displayId)
+        })
         touch.start()
         focus.start()
         displayImeController.addPositionProcessor(object : DisplayImeController.ImePositionProcessor {
@@ -797,6 +824,10 @@ class HyprTileController(
     }
 
     override fun onTransitionFinished(transition: IBinder, aborted: Boolean) {
+        crossing?.takeIf { it.transition == transition }?.let { c ->
+            crossing = null
+            if (!c.up && !aborted) resumeDrag(c, CROSS_RESUME_TRIES)
+        }
         edgeResizes.remove(transition)?.let { (task, now) -> if (!aborted) onEdgeResize(task, now) }
         ownChanges -= transition
         specialMoves -= transition
@@ -1010,7 +1041,8 @@ class HyprTileController(
 
     /**
      * Runs a Hyprland dispatcher: `workspace N`, `movetoworkspace N`, `movefocus l|r|u|d`,
-     * `movewindow l|r|u|d`, `togglefloating`/`setfloating`/`settiled [taskid:N]`,
+     * `movewindow l|r|u|d|mon:<monitor> [silent]`, `movecurrentworkspacetomonitor <monitor>`,
+     * `focusmonitor <monitor>`, `togglefloating`/`setfloating`/`settiled [taskid:N]`,
      * `pin [toggle|on|off] [taskid:N]`, `resizeactive`/`moveactive [exact] X Y`, `togglesplit`,
      * `fullscreen [0|1]`, `killactive`, `exec <package|component>`. Workspace arguments may be
      * relative (`e+1`, `-1`). Must be called on Shell's main thread. Returns false for an
@@ -1055,7 +1087,25 @@ class HyprTileController(
             "resizeactive" -> resizeActive(parseXY(arg) ?: return false)
             "moveactive" -> moveActive(parseXY(arg) ?: return false)
             "movefocus" -> moveFocus(Direction.parse(arg) ?: return false)
-            "movewindow" -> moveWindow(Direction.parse(arg) ?: return false)
+            "movewindow" -> when (val m = MoveWindowArg.parse(arg) ?: return false) {
+                is MoveWindowArg.InDirection -> moveWindow(m.dir)
+                is MoveWindowArg.ToMonitor -> {
+                    val task = focusedTask() ?: return true
+                    val to = monitorFrom(task.displayId, m.monitor) ?: return true
+                    moveToDisplay(listOf(task), to, at = null, silent = m.silent)
+                }
+            }
+            // Hyprland's: the active workspace's windows go to the other monitor's active one.
+            "movecurrentworkspacetomonitor" -> {
+                val from = focusedDisplayId()
+                val to = monitorFrom(from, MonitorSelector.parse(arg) ?: return false) ?: return true
+                moveWorkspaceToDisplay(from, to)
+            }
+            "focusmonitor" -> {
+                val from = focusedDisplayId()
+                val to = monitorFrom(from, MonitorSelector.parse(arg) ?: return false) ?: return true
+                focusDisplay(to)
+            }
             "togglefloating" -> toggleFloating(windowTask(parseWindow(arg).getOrElse { return false }))
             "setfloating", "settiled" -> {
                 val task = windowTask(parseWindow(arg).getOrElse { return false }) ?: return true
@@ -1501,7 +1551,12 @@ class HyprTileController(
         val wct = WindowContainerTransaction()
         if (tile.isTiled(task.taskId)) {
             val boxes = tile.arrange(deskId, area)
-            val target = neighbor(boxes, task.taskId, dir, slack = slack()) ?: return
+            val target = neighbor(boxes, task.taskId, dir, slack = slack())
+            if (target == null) {
+                // Hyprland: past the edge of the layout, the window goes to the monitor there.
+                displayToward(task.displayId, dir)?.let { moveToDisplay(listOf(task), it, at = null, silent = false) }
+                return
+            }
             tile.swap(task.taskId, target)
             maximized -= task.taskId
             addBounds(deskId, task.displayId, wct)
@@ -1514,6 +1569,11 @@ class HyprTileController(
                 Direction.RIGHT -> inner.right - gap - b.right to 0
                 Direction.UP -> 0 to inner.top + gap - b.top
                 Direction.DOWN -> 0 to inner.bottom - gap - b.bottom
+            }
+            if (dx == 0 && dy == 0) {
+                // Already at that edge: on to the monitor there.
+                displayToward(task.displayId, dir)?.let { moveToDisplay(listOf(task), it, at = null, silent = false) }
+                return
             }
             wct.setBounds(task.token, Rect(b.left + dx, b.top + dy, b.right + dx, b.bottom + dy))
         }
@@ -2608,7 +2668,7 @@ class HyprTileController(
         // Not while something else is in charge of the pointer or the keys: a drag, the
         // launcher's panels, the window menu, the input method, a fullscreen window, the zoom
         // (pointer and window coordinates differ), the lock screen.
-        if (!enabled || mouseDrag != null || overlays.isNotEmpty() || touch.menuShown ||
+        if (!enabled || mouseDrag != null || crossing != null || overlays.isNotEmpty() || touch.menuShown ||
             displayId in imeShown || zoom.factor > 1f || fullscreenTop(displayId) != null ||
             context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
         ) {
@@ -2675,10 +2735,32 @@ class HyprTileController(
         Log.d(TAG, "drag ${if (resize) "resize" else "move"} task ${task.taskId} from $b")
     }
 
-    fun mouseMove(x: Float, y: Float) {
+    /**
+     * The pointer moved to ([x], [y]) during a drag. [displayId] is the display of the monitor
+     * that reported it (null: the dragged window's, for touch), and the coordinates are in that
+     * display's space; past its edges the pointer is on another display.
+     */
+    fun mouseMove(x: Float, y: Float, displayId: Int? = null) {
+        crossing?.let { c ->
+            if (displayId != null) c.at = pointerAt(displayId, x, y)?.takeIf { it.first == c.displayId }?.second
+            return
+        }
         val d = mouseDrag ?: return
-        val dx = (x - d.x0).toInt()
-        val dy = (y - d.y0).toInt()
+        var px = x
+        var py = y
+        if (displayId != null && !d.resize) {
+            val at = pointerAt(displayId, x, y)
+            if (at != null) {
+                if (at.first != d.task.displayId) {
+                    crossTo(d, at.first, at.second)
+                    return
+                }
+                px = at.second.x
+                py = at.second.y
+            }
+        }
+        val dx = (px - d.x0).toInt()
+        val dy = (py - d.y0).toInt()
         if (!d.resize) {
             // Moving follows the pointer on the surface; bounds change when the button is up.
             val leash = d.leash ?: return
@@ -2705,8 +2787,26 @@ class HyprTileController(
     }
 
     /** The button is up (or the gesture was cancelled): the window lands. */
-    fun mouseUp(x: Float, y: Float, cancelled: Boolean) {
+    fun mouseUp(x: Float, y: Float, cancelled: Boolean, displayId: Int? = null) {
+        crossing?.let {
+            it.up = true
+            return
+        }
         val d = mouseDrag ?: return
+        var x = x
+        var y = y
+        if (displayId != null && !d.resize && !cancelled) {
+            pointerAt(displayId, x, y)?.let { (on, p) ->
+                if (on != d.task.displayId) {
+                    // Dropped on another display: the window lands there.
+                    crossTo(d, on, p)
+                    crossing?.up = true
+                    return
+                }
+                x = p.x
+                y = p.y
+            }
+        }
         mouseDrag = null
         val id = d.task.taskId
         val deskId = repository.getDeskIdForTask(id) ?: return
@@ -2749,6 +2849,246 @@ class HyprTileController(
             wct.setBounds(d.task.token, dragged)
         }
         if (!wct.isEmpty) startChange(wct)
+    }
+
+    // ---- displays (docs/gts7l-usbc-hub.md, "The hypr desktop on an external display") ----
+
+    /**
+     * The display the pointer is on and where on it, for a point ([x], [y]) a monitor of
+     * [monitorDisplay] reported: the input dispatcher keeps a gesture on the monitor it started
+     * on, with coordinates in that display's space, also once the pointer crossed onto another
+     * display (they are then past its edges). Null for touch past the edges (no cursor).
+     */
+    private fun pointerAt(monitorDisplay: Int, x: Float, y: Float): Pair<Int, PointF>? {
+        val layout = displayController.getDisplayLayout(monitorDisplay) ?: return null
+        if (x >= 0 && y >= 0 && x < layout.width() && y < layout.height()) {
+            return monitorDisplay to PointF(x, y)
+        }
+        for (id in desktopDisplays()) {
+            val p = runCatching { inputManager.getCursorPosition(id) }.getOrNull() ?: continue
+            return id to p
+        }
+        return null
+    }
+
+    /**
+     * A drag took [d]'s window onto [displayId], the pointer at [p] there: the window moves to
+     * that display's active workspace now, as in Hyprland, with the point it was grabbed by
+     * under the pointer (a floating one) or next to the tiled window under it (a tiled one).
+     * The drag goes on there once the move landed ([resumeDrag]).
+     */
+    private fun crossTo(d: MouseDrag, displayId: Int, p: PointF) {
+        val b = d.bounds
+        val grab = PointF(
+            ((d.x0 - b.left) / maxOf(1, b.width())).coerceIn(0f, 1f),
+            ((d.y0 - b.top) / maxOf(1, b.height())).coerceIn(0f, 1f),
+        )
+        mouseDrag = null
+        val c = CrossingDrag(d.task.taskId, displayId).also { it.at = p }
+        crossing = c
+        Log.d(TAG, "drag carries task ${d.task.taskId} to display $displayId at ${p.x},${p.y}")
+        if (!moveToDisplay(listOf(d.task), displayId, at = p, grab = grab, silent = false) { c.transition = it }) {
+            crossing = null
+            // Not moved: the window goes back to where it was.
+            d.leash?.let { leash ->
+                val pos = d.task.positionInParent
+                SurfaceControl.Transaction().setPosition(leash, pos.x.toFloat(), pos.y.toFloat()).apply()
+            }
+            return
+        }
+        // A move that waits for a desk to be made has no transition yet; one that never starts
+        // must not hold the pointer.
+        mainExecutor.executeDelayed({ if (crossing === c && c.transition == null) crossing = null },
+            CROSS_TIMEOUT_MS)
+    }
+
+    /** The move [c] landed: the drag goes on from where the pointer is on the new display. */
+    private fun resumeDrag(c: CrossingDrag, tries: Int) {
+        mainExecutor.executeDelayed({
+            val task = taskOrganizer.getRunningTaskInfo(c.taskId)
+            if (task == null || task.displayId != c.displayId) {
+                // The task info catches up with the transition a little later.
+                if (task != null && tries > 0) resumeDrag(c, tries - 1)
+                return@executeDelayed
+            }
+            if (c.up || mouseDrag != null || crossing != null) return@executeDelayed
+            val at = c.at ?: runCatching { inputManager.getCursorPosition(c.displayId) }.getOrNull()
+                ?: return@executeDelayed
+            startDrag(task, at.x, at.y, resize = false)
+        }, CROSS_RESUME_DELAY_MS)
+    }
+
+    /** The displays desktop windows can go to: those with desks, in the display topology. */
+    private fun desktopDisplays(): Set<Int> = (displaysWithDesks() + DEFAULT_DISPLAY).filter {
+        displayController.getDisplayLayout(it) != null &&
+            (it == DEFAULT_DISPLAY || displayController.isDisplayInTopology(it))
+    }.toSet()
+
+    /** The display next to [from] in [dir] (DisplayManager's topology), if any. */
+    private fun displayToward(from: Int, dir: Direction): Int? = desktopDisplays().filter { it != from }
+        .mapNotNull { to ->
+            val v = runCatching { displayController.getRelativeDisplayDirection(from, to, null, null) }
+                .getOrNull() ?: return@mapNotNull null
+            val along = when (dir) {
+                Direction.LEFT -> -v.x
+                Direction.RIGHT -> v.x
+                Direction.UP -> -v.y
+                Direction.DOWN -> v.y
+            }
+            val across = if (dir == Direction.LEFT || dir == Direction.RIGHT) abs(v.y) else abs(v.x)
+            if (along > 0 && along >= across) to to along else null
+        }.minByOrNull { it.second }?.first
+
+    private fun monitorFrom(from: Int, sel: MonitorSelector): Int? =
+        pickMonitor(sel, from, desktopDisplays()) { displayToward(from, it) }
+
+    /**
+     * Moves [tasks] (windows of one display's workspaces) to [displayId]'s active workspace,
+     * activating one there when none is: tiled ones join its layout (next to the tiled window
+     * under [at], else the first one), floating ones keep their size in dp, placed with their
+     * point [grab] (fractions) under [at] or where they were relative to the work area. The
+     * workspace they leave re-tiles in the same transition. Unless [silent], the display comes
+     * to the top and the last task takes the focus. [onStarted] gets the transition. Returns
+     * false when nothing can move.
+     */
+    private fun moveToDisplay(
+        tasks: List<RunningTaskInfo>,
+        displayId: Int,
+        at: PointF?,
+        grab: PointF? = null,
+        silent: Boolean,
+        onStarted: ((IBinder) -> Unit)? = null,
+    ): Boolean {
+        val movable = tasks.filter {
+            it.displayId != displayId && repository.getDeskIdForTask(it.taskId) != null &&
+                !special.isMember(it.taskId)
+        }
+        if (movable.isEmpty() || displayId !in desktopDisplays()) {
+            Log.d(TAG, "nothing to move to display $displayId: ${tasks.map { it.taskId }}")
+            return false
+        }
+        val active = repository.getActiveDeskId(displayId)
+        if (active != null && active != stashDesk(displayId)) {
+            moveToDesk(movable, displayId, active, at, grab, silent, onStarted)
+            return true
+        }
+        withWorkspaceDesk(displayId, currentWorkspace(displayId)) { desk ->
+            val now = movable.mapNotNull { taskOrganizer.getRunningTaskInfo(it.taskId) }
+            moveToDesk(now, displayId, desk, at, grab, silent, onStarted)
+        }
+        return true
+    }
+
+    private fun moveToDesk(
+        tasks: List<RunningTaskInfo>,
+        displayId: Int,
+        deskId: Int,
+        at: PointF?,
+        grab: PointF?,
+        silent: Boolean,
+        onStarted: ((IBinder) -> Unit)?,
+    ) {
+        val controller = desktopTasksController.orElse(null) ?: return
+        val repo = repository
+        val wct = WindowContainerTransaction()
+        val left = HashMap<Int, Int>()
+        val moved = ArrayList<Pair<RunningTaskInfo, Rect>>()
+        var next = at?.let { tiledAt(deskId, it) }
+            ?: repo.getExpandedTasksIdsInDeskOrdered(deskId).firstOrNull { tile.isTiled(it) }
+        for (task in tasks) {
+            val id = task.taskId
+            if (repo.getDeskIdForTask(id) == null || task.displayId == displayId) continue
+            val floating = tile.isFloating(id) || id in userFloated
+            val bounds = floatingBoundsOn(task, displayId, at, grab)
+            controller.addMoveToDeskTaskChanges(wct, task, deskId)
+            maximized -= id
+            applied.remove(id)
+            tile.close(id)?.let { left[it] = task.displayId }
+            tile.open(id, deskId, next, float = floating)
+            if (tile.isTiled(id)) next = id else setFloatingBounds(task, bounds, wct)
+            moved += task to bounds
+        }
+        if (moved.isEmpty()) return
+        for ((desk, display) in left) addBounds(desk, display, wct)
+        addBounds(deskId, displayId, wct)
+        val runOnStart = if (repo.getActiveDeskId(displayId) != deskId) {
+            controller.addDeskActivationChanges(
+                deskId = deskId,
+                wct = wct,
+                newTask = moved.last().first,
+                userId = repo.userId,
+                enterReason = EnterReason.KEYBOARD_SHORTCUT_ENTER,
+            )
+        } else {
+            null
+        }
+        // With its parents: the display comes to the top, so the window gets the focus.
+        for ((task, _) in moved) wct.reorder(task.token, true, !silent)
+        val transition = startChange(wct)
+        runOnStart?.invoke(transition)
+        onStarted?.invoke(transition)
+        // As for moveSilently: Shell's repository learns of moves its own handlers make only.
+        for ((task, bounds) in moved) {
+            repo.addTaskToDesk(displayId, deskId, task.taskId, isVisible = true,
+                taskBounds = applied[task.taskId]?.let { Rect(it) } ?: bounds)
+        }
+        Log.d(TAG, "moved tasks ${moved.map { it.first.taskId }} to display $displayId desk $deskId")
+    }
+
+    /** The tiled window of [deskId] under [p], if any. */
+    private fun tiledAt(deskId: Int, p: PointF): Int? =
+        repository.getExpandedTasksIdsInDeskOrdered(deskId).firstOrNull { id ->
+            tile.isTiled(id) && taskOrganizer.getRunningTaskInfo(id)?.bounds()
+                ?.let { p.x >= it.left && p.x < it.right && p.y >= it.top && p.y < it.bottom } == true
+        }
+
+    /**
+     * Where floating [task] goes on [displayId]: the same size in dp (at most the work area),
+     * with its point [grab] under [at], or else at the same place relative to the work area.
+     */
+    private fun floatingBoundsOn(task: RunningTaskInfo, displayId: Int, at: PointF?, grab: PointF?): Rect {
+        val b = floatingBounds(task)
+        val area = desktopBounds(displayId) ?: return b
+        val fromDpi = displayController.getDisplayLayout(task.displayId)?.densityDpi() ?: 0
+        val toDpi = displayController.getDisplayLayout(displayId)?.densityDpi() ?: 0
+        val scale = if (fromDpi > 0 && toDpi > 0) toDpi.toFloat() / fromDpi else 1f
+        val w = minOf((b.width() * scale).roundToInt(), area.width())
+        val h = minOf((b.height() * scale).roundToInt(), area.height())
+        var left: Int
+        var top: Int
+        if (at != null) {
+            val g = grab ?: PointF(0.5f, 0f)
+            left = (at.x - g.x * w).roundToInt()
+            top = (at.y - g.y * h).roundToInt()
+        } else {
+            val from = desktopBounds(task.displayId) ?: area
+            val fx = (b.exactCenterX() - from.left) / maxOf(1, from.width())
+            val fy = (b.exactCenterY() - from.top) / maxOf(1, from.height())
+            left = (area.left + fx * area.width() - w / 2f).roundToInt()
+            top = (area.top + fy * area.height() - h / 2f).roundToInt()
+        }
+        left = left.coerceIn(area.left, area.right - w)
+        top = top.coerceIn(area.top, area.bottom - h)
+        return Rect(left, top, left + w, top + h)
+    }
+
+    /** Hyprland's `movecurrentworkspacetomonitor`: the windows of [from]'s active workspace. */
+    private fun moveWorkspaceToDisplay(from: Int, to: Int) {
+        val desk = repository.getActiveDeskId(from) ?: return
+        // Bottom first, so the top window stays on top (and focused).
+        val tasks = repository.getExpandedTasksIdsInDeskOrdered(desk).asReversed()
+            .filter { !repository.isMinimizedTask(it) }
+            .mapNotNull { taskOrganizer.getRunningTaskInfo(it) }
+        moveToDisplay(tasks, to, at = null, silent = false)
+    }
+
+    /** Hyprland's `focusmonitor`: the top window of [displayId]'s active workspace. */
+    private fun focusDisplay(displayId: Int) {
+        val desk = repository.getActiveDeskId(displayId) ?: return
+        val top = repository.getExpandedTasksIdsInDeskOrdered(desk)
+            .firstOrNull { !repository.isMinimizedTask(it) } ?: return
+        runCatching { ActivityTaskManager.getService().setFocusedTask(top) }
+            .onFailure { Log.w(TAG, "focus task $top on display $displayId", it) }
     }
 
     /** Floating resize: the corner nearest to the press follows the pointer. */
@@ -2969,6 +3309,11 @@ class HyprTileController(
         const val TAG = "HyprTile"
         const val PROP_ENABLED = "persist.hypr.tiling"
         const val SYNC_DELAY_MS = 100L
+        /** How long a drag onto another display waits for its move to start. */
+        const val CROSS_TIMEOUT_MS = 1_000L
+        /** After the move landed, the drag goes on in this many ms (retried a few times). */
+        const val CROSS_RESUME_DELAY_MS = 50L
+        const val CROSS_RESUME_TRIES = 10
         /** Focus follows the mouse once the pointer rests this long ... */
         const val HOVER_DELAY_MS = 60L
         /** ... or has been moving this long. */

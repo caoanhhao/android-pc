@@ -91,6 +91,8 @@ for _, d in ipairs(dirs) do
     hl.bind(mainMod .. " + " .. letter, hl.dsp.focus({ direction = dir }))
     hl.bind(mainMod .. " + CTRL + " .. arrow, hl.dsp.window.move({ direction = dir }))
     hl.bind(mainMod .. " + CTRL + " .. letter, hl.dsp.window.move({ direction = dir }))
+    -- To the monitor (display) in that direction, e.g. the tablet's and an external one.
+    hl.bind(mainMod .. " + CTRL + SHIFT + " .. arrow, hl.dsp.window.move({ monitor = dir }))
 end
 
 hl.bind(mainMod .. " + SHIFT + left", hl.dsp.window.resize({ x = -resizeAmount, y = 0 }))

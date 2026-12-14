@@ -49,7 +49,8 @@ fun parseBind(line: String): Bind {
 
 /**
  * The default binds, after Hyprland's example configuration with [mainMod] as `$mainMod`:
- * workspaces 1-10 (0 is 10), movefocus/movewindow on the arrows, C killactive, V togglefloating,
+ * workspaces 1-10 (0 is 10), movefocus/movewindow on the arrows (with CTRL SHIFT, movewindow to
+ * the monitor in that direction), C killactive, V togglefloating,
  * J togglesplit, F maximize (`fullscreen 1`), SHIFT F fullscreen, E the file manager and,
  * when [terminal] is set, Q the terminal. D and SPACE open HyprLauncher's app launcher (rofi's
  * usual binds), GRAVE its overview (hyprexpo's). TAB goes back to the window focused before
@@ -76,6 +77,7 @@ fun defaultBinds(
     for ((key, dir) in listOf("LEFT" to "l", "RIGHT" to "r", "UP" to "u", "DOWN" to "d")) {
         binds += Bind(mainMod, key, "movefocus", dir)
         binds += Bind(shift, key, "movewindow", dir)
+        binds += Bind(shift + Mod.CTRL, key, "movewindow", "mon:$dir")
     }
     for (n in 1..10) {
         val key = "${n % 10}"
@@ -150,4 +152,5 @@ val DISPATCHERS = setOf(
     "alterzorder",
     "volume", "brightness", "media", "inputmethod", "display", "forcekillactive", "reload", "wallpaper",
     "execr",
+    "movecurrentworkspacetomonitor", "focusmonitor",
 )

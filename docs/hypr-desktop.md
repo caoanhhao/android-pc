@@ -489,7 +489,10 @@ call the same method):
 | `workspace N` / `e±1` | switch desks with the slide (above) |
 | `movetoworkspace N` | move the focused window and follow it |
 | `movefocus l/r/u/d` | brings the neighbour to front (focus follows): the closest window beyond that edge that overlaps on the other axis, ties to the larger overlap; with none, the nearest window wholly beyond the edge (floating ones); nothing at the layout's edge |
-| `movewindow l/r/u/d` | tiled: swaps with that neighbour in the layout tree; floating: moves to that edge of the work area |
+| `movewindow l/r/u/d` | tiled: swaps with that neighbour in the layout tree; floating: moves to that edge of the work area. At the edge of the layout (tiled) or of the work area (floating) the window goes on to the display in that direction, as Hyprland does with monitors |
+| `movewindow mon:<monitor> [silent]` | moves the focused window to another display's active workspace (tiled there, or floating with its size in dp kept); `<monitor>` is `l/r/u/d` (the display topology), `+1`/`-1` (display ids in order, cycling), a display id or `DISPLAY-<id>` (hyprctl's names); `silent` leaves the focus on the display the window left (docs/gts7l-usbc-hub.md, "The hypr desktop on an external display") |
+| `movecurrentworkspacetomonitor <monitor>` | the windows of the active workspace (not the minimized ones) go to the other display's active workspace |
+| `focusmonitor <monitor>` | focuses the top window of that display's active workspace |
 | `togglefloating` | tiled → floating, centred, half the work area's width and two thirds of its height; floating → back into the layout next to the newest tiled window. A window the user floated stays floating (the sync and float rules leave it); apps that declare themselves not resizable tile and float like any other |
 | `togglesplit` | dwindle: flips the split that holds the focused window |
 | `fullscreen 1` | maximize inside the desk: the work area without gaps, the tile is kept; again, and the window goes back to its tile |
@@ -527,6 +530,7 @@ sets it. Default binds, after Hyprland's example configuration (`$mod` = ALT):
 | `$mod SHIFT 1`..`9` | `movetoworkspace 1`..`9` |
 | `$mod` arrows | `movefocus l/r/u/d` |
 | `$mod SHIFT` arrows | `movewindow l/r/u/d` |
+| `$mod CTRL SHIFT` arrows | `movewindow mon:l/r/u/d` (to the display in that direction) |
 | `$mod C` | `killactive` |
 | `$mod V` | `togglefloating` |
 | `$mod J` | `togglesplit` |
