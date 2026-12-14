@@ -223,3 +223,15 @@ adb shell ip addr show eth0
 Expected: `data_role` `[host]`, `power_role` `[sink]`, `DP: pin D` in dmesg, `card1-DP-1
 connected`, the keyboard/mouse/stick in `lsusb`, an EXTERNAL display in `dumpsys display`,
 a public volume for the stick, an address on `eth0`.
+
+## Combined test build (2026-12-14)
+
+Build `eng.caoanh.20261214.1913` (8eeb588) has this branch, the three external-display
+branches (hypr-ext-launch 15a67c9, hypr-ext-drag 11673cf, hypr-ext-scale 8feb44c) and
+`claude/gracious-benz-d1bdbf` (every shell shortcut a Lua bind;
+`aosp17-input-hypr-meta-binds.patch` lets SUPER binds win over Android's META shortcuts). Without
+that patch, Android's META + Q (`TOGGLE_QUICK_SETTINGS_PANEL`) took the user's `SUPER + Q`
+(`killactive`) and opened Quick Settings. Checked on the tablet: `input keycombination
+KEYCODE_META_LEFT KEYCODE_Q` with Settings in front logs `HyprTile: dispatch killactive` and closes
+it. On the LG (before the gracious-benz merge, build 1755): the bar and SecondaryHomeActivity show
+on the monitor; launch, drag and density still to be checked by hand.
