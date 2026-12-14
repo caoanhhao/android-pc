@@ -59,3 +59,17 @@ rust_test_host {
         unit_test: true,
     },
 }
+
+rust_test_host {
+    name: "android.hardware.usb-service.pc_udc_test",
+    crate_name: "udc",
+    srcs: ["src/udc.rs"],
+    edition: "2021",
+    rustlibs: [
+        "liblibc",
+        "libtempfile",
+    ],
+    test_options: {
+        unit_test: true,
+    },
+}

@@ -18,11 +18,8 @@
 //! monitor has to notice that and bind once adbd is back. FunctionFS creates its endpoint
 //! files without inotify events, so the monitor polls for them while a bind is pending,
 //! and otherwise sleeps on the UDC's `state` attribute, which the kernel notifies when the
-//! gadget is unbound or disconnected.
+//! gadget is unbound or disconnected (see `udc` for when that attribute goes stale).
 
-use std::fs::File;
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::FileExt;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
@@ -38,6 +35,7 @@ use log::{error, info, warn};
 use crate::configfs::Gadget;
 use crate::functions::{self, Plan};
 use crate::props;
+use crate::udc::{UdcState, Wait};
 
 /// How long a request waits for its FunctionFS daemons before answering anyway; the
 /// monitor binds the gadget once they are ready. The framework gives up after 2.5 s.
@@ -204,19 +202,37 @@ impl UsbGadget {
 
     fn monitor(&self) {
         let mut watch: Option<UdcState> = None;
+        // Whether the missing watch was logged; the UDC is gone for as long as the port is
+        // a host, so say it once rather than every interval.
+        let mut warned = false;
         loop {
             if watch.is_none() {
-                watch = self.controller().and_then(|udc| match UdcState::open(&Path::new(UDC_CLASS).join(udc)) {
-                    Ok(watch) => Some(watch),
+                watch = self.controller().and_then(|udc| match UdcState::open(&Path::new(UDC_CLASS).join(&udc)) {
+                    Ok(watch) => {
+                        if warned {
+                            info!("watching {udc} again");
+                            warned = false;
+                        }
+                        Some(watch)
+                    }
                     Err(err) => {
-                        warn!("UDC state: {err}; checking every {MONITOR_INTERVAL:?}");
+                        if !warned {
+                            warn!("UDC {udc} state: {err}; checking every {MONITOR_INTERVAL:?}");
+                            warned = true;
+                        }
                         None
                     }
                 });
             }
             let timeout = if self.bind_pending() { FFS_POLL } else { MONITOR_INTERVAL };
             match &watch {
-                Some(watch) => watch.wait(timeout),
+                Some(state) => {
+                    if state.wait(timeout) == Wait::Stale {
+                        // The UDC was removed (a role switch); open the new one next time.
+                        info!("UDC state went away");
+                        watch = None;
+                    }
+                }
                 None => thread::sleep(timeout),
             }
             let state = self.lock();
@@ -282,38 +298,5 @@ impl IUsbGadget for UsbGadget {
             }
         };
         callback.resetCb(status, transactionId)
-    }
-}
-
-/// A UDC's `state` attribute (`not attached`, `configured`, ...), polled for the kernel's
-/// change notifications.
-struct UdcState {
-    file: File,
-}
-
-impl UdcState {
-    fn open(udc: &Path) -> std::io::Result<Self> {
-        let file = File::open(udc.join("state"))?;
-        let this = Self { file };
-        this.consume();
-        Ok(this)
-    }
-
-    /// Reads the attribute; sysfs reports the next change only after a read.
-    fn consume(&self) {
-        let mut buf = [0_u8; 64];
-        let _ = self.file.read_at(&mut buf, 0);
-    }
-
-    /// Waits up to `timeout` for the state to change.
-    fn wait(&self, timeout: Duration) {
-        // A sysfs attribute is always readable; a change shows as POLLPRI | POLLERR.
-        let mut pollfd = libc::pollfd { fd: self.file.as_raw_fd(), events: libc::POLLPRI, revents: 0 };
-        let millis = libc::c_int::try_from(timeout.as_millis()).unwrap_or(libc::c_int::MAX);
-        // SAFETY: pollfd is a valid array of one element for the duration of the call, and
-        // the descriptor stays open while self is borrowed.
-        if unsafe { libc::poll(&mut pollfd, 1, millis) } > 0 {
-            self.consume();
-        }
     }
 }

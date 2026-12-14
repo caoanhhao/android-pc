@@ -8,6 +8,7 @@ mod gadget;
 mod port;
 mod props;
 mod typec;
+mod udc;
 
 use std::process::ExitCode;
 use std::thread;
