@@ -84,7 +84,7 @@ class AltTabSwitcher(private val desktop: Desktop) {
         }
         panel.orientation = LinearLayout.VERTICAL
         panel.gravity = Gravity.CENTER_HORIZONTAL
-        val pad = desktop.dp(12f)
+        val pad = ctx.dp(12f)
         panel.setPadding(pad, pad, pad, pad)
         panel.isClickable = true
         scroll.isHorizontalScrollBarEnabled = false
@@ -98,7 +98,7 @@ class AltTabSwitcher(private val desktop: Desktop) {
         caption.gravity = Gravity.CENTER
         panel.addView(caption, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = desktop.dp(8f)
+            topMargin = ctx.dp(8f)
         })
         root.addView(panel, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
@@ -157,9 +157,9 @@ class AltTabSwitcher(private val desktop: Desktop) {
             val s = desktop.state
             session = AltTabSession(s.focusHistory, s.windows.map { it.taskId }, s.focusedTask)
             panel.background = GradientDrawable().apply {
-                cornerRadius = desktop.dp(12f).toFloat()
+                cornerRadius = ctx.dp(12f).toFloat()
                 setColor(desktop.bar.config.background)
-                setStroke(desktop.dp(2f), desktop.bar.config.accent)
+                setStroke(ctx.dp(2f), desktop.bar.config.accent)
             }
             caption.setTextColor(desktop.bar.config.foreground)
             rebuild()
@@ -259,21 +259,21 @@ class AltTabSwitcher(private val desktop: Desktop) {
         row.removeAllViews()
         val byId = desktop.state.windows.associateBy { it.taskId }
         val n = sess.order.size.coerceAtLeast(1)
-        val maxRow = (desktop.display.mode.physicalWidth * 0.9f).toInt() - desktop.dp(24f)
-        val itemW = (maxRow / n).coerceIn(desktop.dp(72f), desktop.dp(128f))
+        val maxRow = (desktop.display.mode.physicalWidth * 0.9f).toInt() - ctx.dp(24f)
+        val itemW = (maxRow / n).coerceIn(ctx.dp(72f), ctx.dp(128f))
         for (task in sess.order) {
             val w = byId[task] ?: continue
             val item = LinearLayout(ctx)
             item.orientation = LinearLayout.VERTICAL
             item.gravity = Gravity.CENTER_HORIZONTAL
             item.tag = task
-            val p = desktop.dp(8f)
+            val p = ctx.dp(8f)
             item.setPadding(p, p, p, p)
             item.setOnClickListener { if (sess.select(task)) commit() }
             item.alpha = if (w.minimized) 0.5f else 1f
             val icon = ImageView(ctx)
             icon.setImageDrawable(desktop.apps.iconOf(w.packageName))
-            item.addView(icon, LinearLayout.LayoutParams(desktop.dp(48f), desktop.dp(48f)))
+            item.addView(icon, LinearLayout.LayoutParams(ctx.dp(48f), ctx.dp(48f)))
             val title = TextView(ctx)
             title.text = label(w)
             title.textSize = 12f
@@ -283,7 +283,7 @@ class AltTabSwitcher(private val desktop: Desktop) {
             title.setTextColor(desktop.bar.config.foreground)
             item.addView(title, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = desktop.dp(6f)
+                topMargin = ctx.dp(6f)
             })
             val ws = TextView(ctx)
             ws.text = if (w.workspace > 0) "${w.workspace}" else ""
@@ -307,9 +307,9 @@ class AltTabSwitcher(private val desktop: Desktop) {
             val on = item.tag == sel
             item.background = if (on) {
                 GradientDrawable().apply {
-                    cornerRadius = desktop.dp(8f).toFloat()
+                    cornerRadius = ctx.dp(8f).toFloat()
                     setColor(Bar.FOCUS_BG)
-                    setStroke(desktop.dp(2f), desktop.bar.config.accent)
+                    setStroke(ctx.dp(2f), desktop.bar.config.accent)
                 }
             } else {
                 null

@@ -10,6 +10,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
 import android.os.SystemProperties
+import android.util.DisplayMetrics
 import android.util.Log
 import android.util.TypedValue
 import android.view.Display
@@ -245,6 +246,15 @@ class Desktop private constructor(context: Context) {
             shellCall { it.setReserved(id, 0, 0) }
         }
         for ((id, d) in wanted) {
+            val density = DisplayMetrics().also { d.getRealMetrics(it) }.densityDpi
+            externalBars[id]?.let { old ->
+                if (old.densityDpi == density) return@let
+                // The display's size changed (Settings' display size, `wm density -d`): the
+                // bar and launcher are laid out in pixels of the old density, so make them anew.
+                Log.i(TAG, "display $id density ${old.densityDpi} -> $density")
+                externalBars.remove(id)?.remove()
+                externalLaunchers.remove(id)?.hide()
+            }
             if (id in externalBars) continue
             Log.i(TAG, "bar on display $id (${d.name})")
             val b = try {
@@ -340,10 +350,6 @@ class Desktop private constructor(context: Context) {
         overview.hide()
     }
 
-    fun dp(v: Float): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, context.resources.displayMetrics)
-            .toInt()
-
     companion object {
         const val TAG = "HyprLauncher"
 
@@ -354,3 +360,11 @@ class Desktop private constructor(context: Context) {
             instance ?: synchronized(this) { instance ?: Desktop(context).also { instance = it } }
     }
 }
+
+/**
+ * [v] dp in pixels on this context's display: a display or window context created for a display
+ * has that display's density (an external monitor's is not the default display's), so each
+ * window of the shell sizes itself from its own context, never from the application's.
+ */
+fun Context.dp(v: Float): Int =
+    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
