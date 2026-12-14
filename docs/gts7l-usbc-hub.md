@@ -47,13 +47,59 @@ needs a vendor service for DP (the HWC talks to the DRM connector directly).
   than pin D and costs USB 3.
 - Charging through a dock is capped by our sink policy: 9 V at 1.65 A (14.85 W), as stock.
 
-## Test status
+## Checked on the tablet (2026-12-14)
 
-Not yet tested end to end on the tablet: during this work the tablet was not reachable
-(no adb over USB, nothing on the host's access point), and no hub or monitor was known to
-be attached. Build: see the end of this file.
+Build `eng.caoanh.20261213.1225` (main 7de561e, i.e. before this change), a USB-C hub with
+an HDMI port, a USB-C PD input with a charger in it, and an LG ULTRAGEAR monitor
+(2560x1080). Adb over Wi-Fi (below).
 
-To test, plug in:
+| What | Result |
+|---|---|
+| Type-C | `data_role [host]`, `power_role [sink]`, partner with PD |
+| Charging through the hub | PD contract 9 V, `current_max` 2.3 A (`max77705-usbc`: `usb_type C [PD]`), battery charging |
+| DP Alt Mode | `DP: mode VDO 0x00000c05, pins 0x0c`, `DP: pin D, CC2`, `DP: HPD high` (dmesg at boot with the hub in) |
+| DRM | `card1-DP-1 connected`, the monitor's modes from EDID |
+| Android | "HDMI Screen" `local:1`, 2560x1080 at 78.6 Hz, logical display 2 enabled; SurfaceFlinger names it "LG ULTRAGEAR" |
+| Mirror | `settings put secure mirror_built_in_display 1`: the monitor shows the tablet's UI (screencap of SF display 1) |
+| Extend | `mirror_built_in_display 0` and `settings put global force_desktop_mode_on_external_displays 1`: display 2 gets the wallpaper, a status bar and WM Shell's desktop (`DesktopWallpaperActivity`); with neither it stayed black (a presentation-only display) |
+| USB hub | `1a40:0101` "USB 2.0 Hub" (Terminus FE1.1s, 4 ports) on the high-speed bus 1 at 480 Mbit/s; the SuperSpeed bus 2 stays empty because the hub chip is USB 2 only, although pin D leaves the USB 3 lanes free |
+
+Not checked yet: devices on the hub's ports (nothing was plugged in), the build with this
+change (exFAT, UAS, Ethernet modules), whether `force_desktop_mode_on_external_displays` is
+really needed for extend or only the display's re-add after toggling mirror (needs a re-plug
+to tell), and `am start --display 2`, which lands on display 0's desk; moving windows to the
+external display with a mouse is the hypr shell's part.
+
+Build `eng.caoanh.20261214.1349` (this branch, 590f426) flashed with `tools/dev.sh tablet
+test` (data kept): `exfat` in `/proc/filesystems`, `CONFIG_USB_UAS=y`, `mii usbnet r8152
+ax88179_178a cdc_ether cdc_ncm` loaded, `/system/bin/{mkfs,fsck}.exfat` present. The hub's
+devices on this build are still to be checked.
+
+## Adb while a hub is in
+
+The tablet has one USB-C port and one dwc3 controller: with a hub in it is the USB host, so
+the adb gadget is gone (the kernel logs `UDC core: g1: couldn't find an available UDC or
+it's busy` when adbd restarts). A hub with a USB-C "upstream" or PD pass-through port does
+not change this: the PD port only carries power, and the dwc3 is host or device, never
+both, so the tablet cannot be a device of the PC through a hub.
+
+Adb over Wi-Fi works without any setup: the build sets `service.adb.tcp.port=5555`
+(`aosp_gts7l.mk`), so adbd listens on every interface, and `ro.adb.secure=0` needs no key
+confirmation. It survives the switch to host. With the tablet on the PC's access point:
+
+```
+adb connect <tablet IP>:5555        # IP from Settings > Wi-Fi, or the AP's lease list
+export ANDROID_SERIAL=<tablet IP>:5555
+adb root; adb connect <tablet IP>:5555
+```
+
+Flashing still needs the cable to the PC: `tools/dev.sh tablet test` and `tablet update`
+flash over the bring-up shell's USB NCM link (`172.16.42.1`) and wait for `adb -d`. Unplug
+the hub, plug the tablet into the PC, flash, then move it back to the hub.
+
+## Testing a hub
+
+To test the whole hub, plug in:
 
 1. a USB-C hub or dock **with a USB-C PD input**, with a USB-C charger (at least 18 W) in
    that input, then the hub into the tablet;
