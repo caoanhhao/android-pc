@@ -9,7 +9,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 AOSP=$HERE/../../aosp
 HOST=$AOSP/out/host/linux-x86/bin
 JAR=$AOSP/prebuilts/sdk/current/public/android.jar
-CLANG=$AOSP/prebuilts/clang/host/linux-x86/clang-r596125/bin/clang
+# The release's clang: the only one kept in aosp/prebuilts (tools/patches/aosp17-prune.tsv).
+CLANG=$AOSP/prebuilts/clang/host/linux-x86/$(grep -o 'clang-r[0-9a-z]*' \
+    "$AOSP/build/release/flag_values/cp2a/RELEASE_BUILD_CLANG_VERSION.textproto")/bin/clang
 out=$(realpath -m "$1")
 work=$(mktemp -d)
 trap '/usr/bin/rm -rf "$work"' EXIT
