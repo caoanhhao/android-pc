@@ -13,7 +13,7 @@
 #           modules/ (stripped, with modules.load)
 #
 # Toolchain: LLVM=1 when the host has clang and ld.lld; otherwise the newest AOSP prebuilt
-# clang under aosp/prebuilts or gki/prebuilts (the Arch host has clang but no `lld` package).
+# clang under toolchains/ or aosp/prebuilts (the Arch host has clang but no `lld` package).
 # Override with GTS7L_LLVM=/path/to/clang/bin/ (trailing slash) or GTS7L_LLVM=1.
 # Other knobs: GTS7L_KERNEL_DIR (source tree), GTS7L_OUT (output dir), JOBS (default 8, the
 # E-cores; never more than 8, see CLAUDE.md).
@@ -44,7 +44,7 @@ pick_llvm() {
     if command -v clang >/dev/null && command -v ld.lld >/dev/null; then echo 1; return; fi
     local d
     d=$(ls -d "$MAIN"/aosp/prebuilts/clang/host/linux-x86/clang-r* \
-              "$MAIN"/gki/prebuilts/clang/host/linux-x86/clang-r* 2>/dev/null |
+              "$MAIN"/toolchains/clang-r* 2>/dev/null |
         while read -r p; do [[ -x $p/bin/ld.lld ]] && echo "$(basename "$p") $p"; done |
         sort -V | tail -1 | cut -d' ' -f2)
     [[ -n $d ]] || die "no ld.lld: install the 'lld' package or set GTS7L_LLVM"

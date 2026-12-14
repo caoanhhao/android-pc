@@ -35,7 +35,8 @@ Nova, Venus) on branch `gpu-alternatives`.
 | `tools/` | Build, image, update and VM scripts (below); `patches/` for AOSP and nvidia-open |
 | `docs/` | Design notes and test logs (see [Documentation](#documentation)) |
 | `aosp/` | AOSP checkout (gitignored, ~250 GB with `out/`) |
-| `gki/` | GKI kernel checkout (gitignored, ~40 GB with `out/`) |
+| `gki/` | GKI kernel checkout for the PC build (gitignored; not checked out, `repo sync` it to build the PC kernel) |
+| `toolchains/` | Prebuilt clang-r596125 for the gts7l kernel (gitignored) |
 | `out/` | Stick images, downloads, logs (gitignored) |
 
 ## Host requirements

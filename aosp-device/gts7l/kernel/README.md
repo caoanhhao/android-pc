@@ -13,7 +13,7 @@ tools/gts7l-kernel.sh build install
 - Config: arm64 `defconfig` + `gts7l.fragment`; the script fails when a fragment value
   does not survive `olddefconfig`.
 - Toolchain: clang/LLVM (`LLVM=1` when the host has `ld.lld`, otherwise the newest AOSP
-  prebuilt clang under `aosp/prebuilts` or `gki/prebuilts`; the Arch host lacks `lld`).
+  prebuilt clang under `toolchains/` (clang-r596125, kept from the GKI checkout) or `aosp/prebuilts`; the Arch host lacks `lld`).
   Built through `tools/limited-build.sh`, `-j8` on the E-cores.
 - Output in `out/gts7l/` at the main checkout root: `Image.gz`, the DTBs,
   `Image.gz-dtb` (Image.gz + `sm8250-samsung-gts7l.dtb`, what Samsung's ABL boots from a
