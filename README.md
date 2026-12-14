@@ -21,8 +21,7 @@ RTX 4070 as a Qualcomm **Adreno 850** by default, so mobile games rank it as a h
 GPU ([docs/gpu-identity.md](docs/gpu-identity.md)).
 
 Target machine: Gigabyte Z790, i7-13700K, RTX 4070, 2560x1080 monitor
-([docs/usb-boot-aosp17.md](docs/usb-boot-aosp17.md)). Cuttlefish runs the same product for
-development and VTS. The plan and the status of every phase are in [PLAN.md](PLAN.md); the
+([docs/usb-boot-aosp17.md](docs/usb-boot-aosp17.md)). The plan and the status of every phase are in [PLAN.md](PLAN.md); the
 earlier Rust kernel (AOSP 16) lives on branch `aosp-16`, other GPU approaches (nouveau/NVK,
 Nova, Venus) on branch `gpu-alternatives`.
 
@@ -142,7 +141,6 @@ retrying flaky steps. It mirrors `aosp-device/` into the AOSP tree first, sets a
 ```bash
 STEPS="system.img vendor.img" tools/aosp17-build.sh            # only some images
 AOSP_DEVICE_SRC=/path/to/clean/copy tools/aosp17-build.sh      # release build from a clean tree
-PRODUCT=aosp_cf_x86_64_only_phone tools/aosp17-build.sh        # stock Cuttlefish phone
 ```
 
 Output: `aosp/out/target/product/pc_x86_64/`.
@@ -208,8 +206,7 @@ stick in use: that wipes `userdata`.
 |---|---|
 | `tools/run-qemu-aosp17-usb.sh [IMAGE]` | Boots a stick image in QEMU like the real PC: UEFI, USB stick on xHCI, VGA, e1000e, HD Audio. adb on `127.0.0.1:5556`. Snapshot mode by default (`WRITABLE=1` keeps changes); `NO_WINDOW`, `MEM`, `CPUS`, `AUDIO`, `POINTER=usb-mouse`, `QEMU_EXTRA` |
 | `tools/run-qemu-aosp17-vfio.sh [IMAGE]` | Same, with the host's RTX 4070 passed through (VFIO) to test the NVIDIA entry; `--release` gives the card back. Needs IOMMU and the host desktop on the iGPU ([docs/nvidia-native.md](docs/nvidia-native.md)) |
-| `aosp/cvd-launch.sh` | Starts Cuttlefish without the Debian packages (gitignored, inside the AOSP tree; [docs/aosp-build.md](docs/aosp-build.md#running-no-debian-cuttlefish-base-no-sudo)). Stop with `cd aosp/cvd-home && HOME=$PWD ./bin/stop_cvd` |
-| `tools/vm-wait.sh` | Sourced by every VM launcher: takes a lock and waits until no other QEMU/Cuttlefish runs |
+| `tools/vm-wait.sh` | Sourced by every VM launcher: takes a lock and waits until no other QEMU runs |
 | `tools/mk-test-disks.sh [DIR]` | Creates virtual NVMe/SATA/USB disks for the external-storage test and prints the `QEMU_EXTRA` line |
 
 ### Waydroid ([tools/waydroid/README.md](tools/waydroid/README.md))
@@ -235,7 +232,7 @@ stick in use: that wipes `userdata`.
 | Document | Topic |
 |---|---|
 | [PLAN.md](PLAN.md) | Phases, status and commits |
-| [docs/aosp-build.md](docs/aosp-build.md) | AOSP sync, build rules, Cuttlefish, the flaky host |
+| [docs/aosp-build.md](docs/aosp-build.md) | AOSP sync, build rules, the flaky host |
 | [docs/usb-boot-aosp17.md](docs/usb-boot-aosp17.md) | Kernel, firmware, boot on the real PC, stick image, storage, in-place updates |
 | [docs/rust-hals.md](docs/rust-hals.md) | The Rust HALs and `libpchal` |
 | [docs/arm-translation.md](docs/arm-translation.md) | ARM64 apps, microG, Play Store, games |
