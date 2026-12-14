@@ -150,6 +150,9 @@ class HyprKeybinds(
             KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_MAXIMIZE_FREEFORM_WINDOW -> "fullscreen" to "1"
             KeyGestureEvent.KEY_GESTURE_TYPE_SWITCH_TO_PREVIOUS_DESK -> "workspace" to "e-1"
             KeyGestureEvent.KEY_GESTURE_TYPE_SWITCH_TO_NEXT_DESK -> "workspace" to "e+1"
+            // META CTRL D: Shell's move would put the window on the other display's first desk,
+            // outside the layout; hyprtile moves it to that display's active workspace.
+            KeyGestureEvent.KEY_GESTURE_TYPE_MOVE_TO_NEXT_DISPLAY -> "movewindow" to "mon:+1"
             else -> null
         }
         if (routed != null && controller.enabled) {
