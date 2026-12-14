@@ -5,6 +5,7 @@ out/
 *.iso
 __pycache__/
 gki/
+toolchains/
 gts7l-kernel/
 gts7l-kernel-*/
 gts7l-stock/

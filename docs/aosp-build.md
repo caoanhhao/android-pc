@@ -112,48 +112,12 @@ then `droid`.
   restarts (one host hang and one stuck process, see below).
 - ccache is not supported by AOSP any more and is not used.
 
-## Running (no Debian cuttlefish-base, no sudo)
+## Running
 
-The host package `out/host/linux-x86/cvd-host_package.tar.gz` is extracted into
-`aosp/cvd-home/`. The local launcher (`aosp/cvd-launch.sh`) and its VNC window
-(`aosp/cvd-window.py`) were removed on 2026-11-27 as no longer needed; this section records
-how they worked. Stop a running instance with `cd aosp/cvd-home && HOME=$PWD ./bin/stop_cvd`.
-
-- `unshare --user --map-current-user --mount --keep-caps`, then make
-  `/usr/lib/cuttlefish-common/bin/capability_query.py` (an `exit 0` stub from
-  `aosp/cvd-shim/lib`) appear under `/usr/lib`, and bind-mount an `/etc/group` that adds
-  `cvdnetwork` with gid 1000. The script overlays `cvd-shim/lib` onto `/usr/lib`; if
-  overlayfs cannot be mounted (for example the running kernel's modules were removed
-  by a package upgrade), it falls back to a tmpfs of symlinks to the real `/usr/lib`
-  plus `cuttlefish-common`.
-- launch_cvd needs host vsock (`vhost_vsock`). After a kernel package upgrade without
-  a reboot it fails with `Can't tombstone server socket: 'Address family not supported
-  by protocol'`. Reboot into the installed kernel.
-- **Guest RAM is 4 GB (`--memory_mb=4096`, override with `MEM_MB`). Do not use 6 GB with
-  QEMU.** For QEMU, Cuttlefish 17 hardcodes `ramoops.mem_address=0x150000000`
-  (`device/google/cuttlefish/host/libs/config/kernel_args.cpp`). With 6144 MB, guest
-  System RAM runs to `0x1bfffffff`, so ramoops writes over ordinary RAM. The guest
-  kernel then fails at random: oopses in `persistent_ram_write`, `Bad pagetable`,
-  `Bad page map`, `kernel BUG at mm/usercopy.c:102`, and zero-length aconfig boot
-  files in `/metadata/aconfig/boot`. system_server crash-loops with
-  `Invalid feature flag: android.security.aapm_feature_disable_insecure_wifi_autojoin`.
-  With 4096 MB, RAM ends at `0x13fffffff` and ramoops lies above it.
-- `--vm_manager=qemu_cli`. crosvm hangs setting up its minijail sandbox inside the
-  user namespace.
-- Flags: `--cpus=4 --gpu_mode=guest_swiftshader --start_webrtc=false
-  --enable_tap_devices=false --enable_wifi=false --enable_host_bluetooth=false
-  --setupwizard_mode=DISABLED --enable_modem_simulator=false`. The modem simulator
-  segfaults on this host, and the guest's `libcuttlefish-rild` then floods the log.
-- **Desktop window (default):** `--qemu_binary_dir=aosp/cvd-qemu-window` wraps Arch's
-  QEMU (`/usr/bin/qemu-system-x86_64`, 11.1) and adds a `usb-tablet` on `xhci` for an
-  absolute pointer. The screen is served over VNC at `127.0.0.1:6444`, and
-  `aosp/cvd-window.py` (a small Python GTK3/cairo VNC viewer) shows it as the
-  "Android (cvd-1)" window. Set `NO_WINDOW=1` to skip the window. Do not use QEMU's
-  `-display gtk`: it pushes the window size into virtio-gpu and system_server
-  crash-loops on the display change.
-- adb: `out/host/linux-x86/bin/adb -s 0.0.0.0:6520`. If you also ran `adb connect
-  127.0.0.1:6520`, there are two transports for one device and `adb shell` can hang.
-  Run `adb kill-server` and use only the `0.0.0.0:6520` serial.
+VMs run only in QEMU (`tools/dev.sh vm`, which wraps `tools/run-qemu-aosp17-usb.sh`). The
+product still builds on Cuttlefish's x86_64 board (`device/google/cuttlefish`), but the
+Cuttlefish launcher, its host package (`cvd-host_package.tar.gz`) and `aosp/cvd-home/` were
+removed on 2026-12-14; git history before that date has the notes on running it.
 
 ## Flaky host
 

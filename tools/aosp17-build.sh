@@ -28,7 +28,7 @@ STEPS=${STEPS:-"system.img system_ext.img product.img vendor.img odm.img boot.im
 for s in $STEPS; do
   t=; for x in ${s//+/ }; do case "$x" in
     *.img|*.txt) t+=" $P/$x";;
-    hosttools) t+=" out/host/linux-x86/cvd-host_package.tar.gz adb root-canal mkfs.erofs fsck.erofs lz4 unpack_bootimg";;
+    hosttools) t+=" adb root-canal mkfs.erofs fsck.erofs lz4 unpack_bootimg";;
     *) t+=" $x";; esac; done
   case "$s" in system.img|system_ext.img|product.img|vendor.img|droid) J=${J_BIG:-3};; *) J=${J_DEFAULT:-8};; esac
   echo "=== STEP$t $(date) free=$(df -BG --output=avail / | tail -1)"
