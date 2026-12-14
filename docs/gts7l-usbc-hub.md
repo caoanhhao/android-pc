@@ -234,4 +234,8 @@ that patch, Android's META + Q (`TOGGLE_QUICK_SETTINGS_PANEL`) took the user's `
 (`killactive`) and opened Quick Settings. Checked on the tablet: `input keycombination
 KEYCODE_META_LEFT KEYCODE_Q` with Settings in front logs `HyprTile: dispatch killactive` and closes
 it. On the LG (before the gracious-benz merge, build 1755): the bar and SecondaryHomeActivity show
-on the monitor; launch, drag and density still to be checked by hand.
+on the monitor. On build 1913 the user checked by hand: the bar's size on the monitor (the
+user's own density 144), apps opening on the display under the pointer, and moving windows
+between the displays all work. Not yet: a window crossing displays jumps from one to the other;
+it is never drawn half on each while dragged (WM Shell's MultiDisplayDragMoveIndicator does that
+for its own drags).
