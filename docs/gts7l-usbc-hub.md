@@ -175,6 +175,43 @@ override in `/data/system/display_settings.xml`) still wins; `adb shell wm densi
 To check: `adb shell dumpsys SurfaceFlinger --display-id` (the monitor is SF display 1 here),
 `adb exec-out screencap -p -d 1 > ext.png`, and `adb shell wm density -d 2`.
 
+### Moving windows between displays
+
+The pointer crosses to the monitor even with a button held (PointerChoreographer follows the
+display topology), but the input dispatcher keeps the gesture on the window or monitor it
+started on, in that display's space: past its edges once the pointer is on the monitor.
+HyprMouse therefore has an input monitor on every internal and external display
+(`HyprTileController.onInit`, `OnDisplaysChangedListener`), and a modifier drag
+(`$mod` + left button) works out the display the pointer is on (`pointerAt`: inside the
+reporting display, else `InputManager.getCursorPosition` of each desktop display).
+
+While the window is dragged it shows on both sides of the edge, as on a PC
+(`HyprDragMirror`): the task surface stays on the display the drag started on and follows the
+pointer there (the part past the edge is cut off by that display), and every other display it
+overlaps shows a mirror of the surface (`SurfaceControl.mirrorSurface`, reparented to that
+display's root task display area) at the same place in global dp (the display topology's
+`DisplayLayout.globalBoundsDp`), scaled by the ratio of the densities. When the button is up
+over another display, the task moves to that display's active workspace (`crossTo`,
+`moveToDisplay`): a tiled window joins the layout next to the tiled window under the pointer,
+a floating one keeps its size in dp with the point it was grabbed by under the pointer
+(clamped to the work area). The workspace it left re-tiles in the same transition, and the
+mirror goes in that transition's start transaction. Dropped on the display it started on, it
+lands as before (swap with the tile under it, or new floating bounds).
+
+Shell's own caption drag (MultiDisplayVeiledResizeTaskPositioner) does the same with
+`MultiDisplayDragMoveIndicatorController`, which hides the task surface and mirrors it on
+every display, gated on ShellDesktopState's drop targets; hyprtile keeps the real surface so
+the window never disappears when a display is not one.
+
+From the keyboard: `movewindow mon:l/r/u/d|+1|-1|<id>`, bound to `$mod CTRL SHIFT` arrows,
+Android's META CTRL D (`MOVE_TO_NEXT_DISPLAY`, routed to `movewindow mon:+1`), and
+`movewindow l/r/u/d` at the edge of the layout; `movecurrentworkspacetomonitor` and
+`focusmonitor` as in Hyprland (docs/hypr-desktop.md, dispatchers).
+
+Checked on build `eng.caoanh.20261214.2042` (c82b006) with the LG: a window dragged across
+the edge is drawn half on the tablet and half on the monitor and lands on the monitor on
+release (checked by the user).
+
 ## Adb while a hub is in
 
 The tablet has one USB-C port and one dwc3 controller: with a hub in it is the USB host, so
@@ -236,6 +273,6 @@ KEYCODE_META_LEFT KEYCODE_Q` with Settings in front logs `HyprTile: dispatch kil
 it. On the LG (before the gracious-benz merge, build 1755): the bar and SecondaryHomeActivity show
 on the monitor. On build 1913 the user checked by hand: the bar's size on the monitor (the
 user's own density 144), apps opening on the display under the pointer, and moving windows
-between the displays all work. Not yet: a window crossing displays jumps from one to the other;
-it is never drawn half on each while dragged (WM Shell's MultiDisplayDragMoveIndicator does that
-for its own drags).
+between the displays all work. Then a window crossing displays jumped
+from one to the other; build 2042 draws it half on each while dragged ("Moving windows between
+displays").
