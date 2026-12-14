@@ -1,0 +1,11 @@
+# SHA-256 of the default files earlier builds wrote next to init.lua (git history of
+# default-init.lua and default-binds.lua). A file still byte for byte one of these was never
+# edited: HyprLauncher replaces it with the current default (keeping it as NAME.bak), so it
+# follows the device's main modifier ("$mainMod"). Add the old hash here whenever a default
+# file changes.
+init.lua 90f6ec9b6862063e485932276f85b4a394d12d1db622694e94a78471d7c987f4
+init.lua 93a2ae185e64e10dcb3c1eb89b3f5cd7b2216472f22130034cf104eeb06105c5
+init.lua 98a9febd7495ec7baac9e996d57f3de29916e16b130de18e3bde32c2bb2d9b9d
+init.lua c59fc30e5ec530a517e2b5843c61fea2a4811cb85a33c64fa74154f33ecd703b
+init.lua cb7fd88c303f0c3f78fda62104917f07996f2a1e352e224970c2b5bf34060e9e
+binds.lua a444ca68bdb4bc08539e8fc0c66b3df819c5d75e3c5d6e7e7c5f4bb063636af4

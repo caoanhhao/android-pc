@@ -519,7 +519,15 @@ at every start, so a changed modifier or bind replaces the old one. A bind whose
 shortcut already uses, or that AOSP reserves (all of AOSP's system shortcuts use META, plus
 ALT+TAB), is skipped with a log line.
 
-**Default modifier: ALT.** On Waydroid the host's Hyprland takes SUPER before Android sees it,
+**Now (2026-12): Lua only, the modifier per device.** The properties below (`persist.hypr.mod`,
+`persist.hypr.terminal`, `persist.hypr.bind.*`) and the Kotlin default binds are gone: every
+shortcut is a Lua bind (hyprlua's `shell-defaults.lua`, the shipped init.lua and binds.lua, on
+`$mainMod`), the main modifier defaults to ALT on Waydroid and SUPER on real hardware, and the
+shell's binds win over AOSP's META shortcuts (`tools/patches/aosp17-input-hypr-meta-binds.patch`).
+docs/hypr-lua.md, "System shortcuts", has the inventory. The rest of this section is how D2
+started.
+
+**Default modifier (D2): ALT.** On Waydroid the host's Hyprland takes SUPER before Android sees it,
 and every AOSP system shortcut (`InputGestureManager`) is on META, so ALT is the one modifier
 free on both. It is one setting, `persist.hypr.mod` (`ALT`, `SUPER`, `CTRL ALT`, ...); D5's Lua
 sets it. Default binds, after Hyprland's example configuration (`$mod` = ALT):
@@ -720,7 +728,7 @@ style, a quarter second) instead of the example's fade.
 
 Without captions on tiled windows, Hyprland's `bindm` binds are the mouse way to manage them.
 `HyprMouse` is a gesture monitor on the display: a press with the main modifier
-(`persist.hypr.mod`, ALT) on a desktop window of the active desk pilfers the pointer (the app
+(the Lua drag bind's, `$mainMod`) on a desktop window of the active desk pilfers the pointer (the app
 gets a cancel) and:
 
 - **left drag** moves the window: it follows the pointer on its surface; a tiled window dropped

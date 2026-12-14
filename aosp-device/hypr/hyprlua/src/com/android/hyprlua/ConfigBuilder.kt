@@ -4,7 +4,6 @@ import com.android.hyprtile.AnimationConfig
 import com.android.hyprtile.Bind
 import com.android.hyprtile.MouseBind
 import com.android.hyprtile.MouseInput
-import com.android.hyprtile.defaultMouseBinds
 import com.android.hyprtile.CaptionMode
 import com.android.hyprtile.AltTabMode
 import com.android.hyprtile.BarVisibility
@@ -28,7 +27,7 @@ import com.android.hyprtile.TileConfig
 import com.android.hyprtile.WindowRule
 import com.android.hyprtile.WorkspaceRule
 import com.android.hyprtile.androidKeyName
-import com.android.hyprtile.defaultBinds
+import com.android.hyprtile.splitMainMod
 import com.android.hyprtile.parseColor
 import com.android.hyprtile.FitMode
 import com.android.hyprtile.WallpaperCommand
@@ -117,20 +116,40 @@ data class HyprConfig(
  * Hyprland configuration loads; unknown names are errors. Not thread-safe.
  *
  * [isKey] says whether Android knows a key name (KeyEvent on the device; tests pass a list).
+ * [deviceMainMod] is `shell.main_mod` when neither init.lua nor Settings sets it (hyprtile's
+ * deviceMainMod: ALT on Waydroid, SUPER on real hardware).
+ *
+ * Keys may name the main modifier as `$mainMod` (`hl.bind("$mainMod + Q", ...)`): it is added
+ * when the configuration is built, so the bind follows `shell.main_mod` wherever and whenever
+ * it is set. Binds made between [beginDefaults] and [endDefaults] (shell-defaults.lua) are the
+ * default layer: under every other bind, and only with `shell.default_binds`.
  */
-class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
+class ConfigBuilder(
+    private val deviceMainMod: Set<Mod> = setOf(Mod.ALT),
+    private val isKey: (androidName: String) -> Boolean,
+) {
     /** Option values by Hyprland name, normalized. */
     private val values = LinkedHashMap<String, String>()
     private val beziers = LinkedHashMap<String, String>()
     private val animations = LinkedHashMap<String, String>()
 
-    private class BindOp(val id: Int, val keys: Pair<Set<Mod>, String>?, val bind: Bind?) {
+    /** [main]: the keys and the bind lack the main modifier, added at [build] (`$mainMod`). */
+    private class BindOp(val id: Int, val keys: Pair<Set<Mod>, String>?, val bind: Bind?, val main: Boolean) {
         var enabled = true
         var removed = false
+
+        fun keysWith(mainMod: Set<Mod>) = keys?.let { if (main) (it.first + mainMod) to it.second else it }
+        fun bindWith(mainMod: Set<Mod>) = bind?.let { if (main) it.copy(mods = it.mods + mainMod) else it }
     }
 
     private val bindOps = ArrayList<BindOp>()
+    /** shell-defaults.lua's binds (the default layer). */
+    private val defaultOps = ArrayList<BindOp>()
+    private var inDefaults = false
+    /** The keys of the bind being made name the main modifier (`$mainMod`). */
+    private var bindMain = false
     private var mouseMods: Set<Mod>? = null
+    private var mouseModsMain = false
     private val windowRules = LinkedHashMap<Int, Pair<WindowRule, Boolean>>()
     private val workspaceRules = LinkedHashMap<Int, Pair<WorkspaceRule, Boolean>>()
     private val gestures = ArrayList<Gesture>()
@@ -152,6 +171,13 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
 
     /** `hl.config` leaf: [key] is the dotted Hyprland name, [luaType] the Lua type of the value. */
     fun set(key: String, value: String, luaType: String) {
+        // `main_mod = "$mainMod"` (a binds file's `local mainMod = "$mainMod"` passed on): the
+        // device's default, as when it is not set.
+        if (key == "shell.main_mod" && splitMainMod(value).let { it.first && it.second.isBlank() }) {
+            values.remove(key)
+            dirty = true
+            return
+        }
         val opt = OPTIONS[key]
         if (opt == null) {
             if (key in HYPRLAND_OPTIONS) {
@@ -177,7 +203,20 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
     /** The value of [key] as set or by default, for `hl.get_config`. */
     fun get(key: String): String? {
         values[key]?.let { return it }
-        return if (key in OPTIONS) DEFAULTS[key] else null
+        return if (key in OPTIONS) default(key) else null
+    }
+
+    /** [key]'s value when nothing sets it; `shell.main_mod` depends on the device. */
+    private fun default(key: String): String =
+        if (key == "shell.main_mod") deviceMainMod.sorted().joinToString(" ") else DEFAULTS.getValue(key)
+
+    /** The binds made from now until [endDefaults] are the default layer (shell-defaults.lua). */
+    fun beginDefaults() {
+        inDefaults = true
+    }
+
+    fun endDefaults() {
+        inDefaults = false
     }
 
     fun curve(name: String, x0: String, y0: String, x1: String, y1: String) {
@@ -221,7 +260,9 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
      * `{ mouse = true }` with `hl.dsp.window.drag()`/`resize()` is Hyprland's `bindm`.
      */
     fun bind(keys: String, dispatcher: String, arg: String, mouse: Boolean, flags: String, description: String?): Int {
-        val parsed = checked("bind '$keys'") { parseKeys(keys) }
+        val (main, rest) = splitMainMod(keys)
+        bindMain = main
+        val parsed = checked("bind '$keys'") { parseKeys(rest) }
         val (mods, key) = parsed
         MouseInput.parse(key)?.let { return mouseBind(keys, mods, it, dispatcher, arg, mouse, flags) }
         val flagSet = flags.split(',').filter { it.isNotEmpty() }.toSet()
@@ -232,7 +273,7 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
             warn("bind '$keys': ${it.joinToString(", ")} not supported, ignored")
         }
         if (gesture) {
-            if (mods.isNotEmpty()) fail("bind '$keys': gestures take no modifiers")
+            if (mods.isNotEmpty() || main) fail("bind '$keys': gestures take no modifiers")
             val name = checked("bind '$keys'") { TouchGesture.nameOf(key) }
             if (dispatcher == "__drag" || dispatcher == "__resize") fail("bind '$keys': drag and resize are mouse binds")
             checkDispatcher(dispatcher, arg)?.let { fail("bind '$keys': $it") }
@@ -241,7 +282,8 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
         }
         if (key.startsWith("MOUSE")) fail("bind '$keys': mouse keys are mouse:272..mouse:276, mouse_up, mouse_down, mouse_left, mouse_right")
         if (mouse) fail("bind '$keys': { mouse = true } binds a mouse button (mouse:272, mouse:273, mouse:274)")
-        if (!isKey(androidKeyName(key))) fail("bind '$keys': unknown key $key")
+        // shell-defaults.lua names keys every keyboard has (tests pass a few names only).
+        if (!inDefaults && !isKey(androidKeyName(key))) fail("bind '$keys': unknown key $key")
         if (dispatcher == "__drag" || dispatcher == "__resize") {
             fail("bind '$keys': drag and resize are mouse binds (mouse:272, mouse:273)")
         }
@@ -265,7 +307,11 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
         if (!input.isPointerButton && !input.isWheel && "non_consuming" in flagSet) {
             warn("bind '$keys': side buttons arrive as BACK/FORWARD keys and are always consumed")
         }
-        if (drag) mouseMods = mods
+        // The default layer runs after init.lua: its drag bind does not change init.lua's modifier.
+        if (drag && !(inDefaults && mouseMods != null)) {
+            mouseMods = mods
+            mouseModsMain = bindMain
+        }
         val b = MouseBind(mods, input, dispatcher, arg,
             consuming = "non_consuming" !in flagSet, repeating = "repeating" in flagSet)
         return addOp(mods to input.key, b.toBind())
@@ -273,24 +319,30 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
 
     private fun addOp(keys: Pair<Set<Mod>, String>?, bind: Bind?): Int {
         val id = nextId++
-        bindOps += BindOp(id, keys, bind)
+        (if (inDefaults) defaultOps else bindOps) += BindOp(id, keys, bind, bindMain)
+        bindMain = false
         dirty = true
         return id
     }
 
+    private fun op(id: Int) = bindOps.find { it.id == id } ?: defaultOps.find { it.id == id }
+
     /** `hl.unbind`: removes the bind on these keys, a default one or one bound before. */
     fun unbind(keys: String) {
-        addOp(checked("unbind '$keys'") { parseKeys(keys) }, null)
+        val (main, rest) = splitMainMod(keys)
+        val parsed = checked("unbind '$keys'") { parseKeys(rest) }
+        bindMain = main
+        addOp(parsed, null)
     }
 
     fun setBindEnabled(id: Int, enabled: Boolean) {
-        bindOps.find { it.id == id }?.let { it.enabled = enabled; dirty = true }
+        op(id)?.let { it.enabled = enabled; dirty = true }
     }
 
-    fun isBindEnabled(id: Int) = bindOps.find { it.id == id }?.let { it.enabled && !it.removed } ?: false
+    fun isBindEnabled(id: Int) = op(id)?.let { it.enabled && !it.removed } ?: false
 
     fun removeBind(id: Int) {
-        bindOps.find { it.id == id }?.let { it.removed = true; dirty = true }
+        op(id)?.let { it.removed = true; dirty = true }
     }
 
     /** `hl.window_rule` from flattened key/value pairs; returns the rule's id. */
@@ -453,25 +505,27 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
     fun build(): HyprConfig {
         dirty = false
         val v = values
-        fun opt(key: String) = v[key] ?: DEFAULTS.getValue(key)
+        fun opt(key: String) = v[key] ?: default(key)
         val mainMod = parseMods(opt("shell.main_mod"))
-        val terminal = opt("shell.terminal").ifEmpty { null }
-        val fileManager = opt("shell.file_manager").ifEmpty { null }
 
-        // Binds in the order they were made, over the defaults; a bind replaces one on the same
-        // keys, an unbind removes it, and so does a disabled bind (its keys do nothing).
+        // Binds in the order they were made, over the defaults (shell-defaults.lua's binds, on
+        // the main modifier as it is now, and the touch gestures); a bind replaces one on the
+        // same keys, an unbind removes it, and so does a disabled bind (its keys do nothing).
         val binds = LinkedHashMap<Pair<Set<Mod>, String>, Bind>()
-        if (opt("shell.default_binds") == "true") {
-            for (b in defaultBinds(mainMod, terminal, fileManager)) binds[b.mods to b.key] = b
+        val ops = if (opt("shell.default_binds") == "true") {
             for (b in defaultTouchBinds()) binds[b.mods to b.key] = b
-            for (b in defaultMouseBinds(mainMod)) binds[b.mods to b.input.key] = b.toBind()
+            defaultOps + bindOps
+        } else {
+            bindOps
         }
-        for (op in bindOps) {
-            if (op.removed || op.keys == null) continue
+        for (op in ops) {
+            val keys = op.keysWith(mainMod)
+            if (op.removed || keys == null) continue
+            val bind = op.bindWith(mainMod)
             // The same bind again (init.lua repeating a default) keeps its place.
-            if (op.bind != null && op.enabled && binds[op.keys] == op.bind) continue
-            binds.remove(op.keys)
-            if (op.bind != null && op.enabled) binds[op.keys] = op.bind
+            if (bind != null && op.enabled && binds[keys] == bind) continue
+            binds.remove(keys)
+            if (bind != null && op.enabled) binds[keys] = bind
         }
         if (binds.size > MAX_BINDS) warn("${binds.size} binds, only the first $MAX_BINDS are installed")
         // Workspaces past shell.workspaces do not exist: say which binds and rules go nowhere.
@@ -498,7 +552,8 @@ class ConfigBuilder(private val isKey: (androidName: String) -> Boolean) {
         val wire = LinkedHashMap<String, String>()
         for ((hypr, name) in WIRE_NAMES) wire[name] = opt(hypr)
         wire["mod"] = mainMod.sorted().joinToString(" ")
-        wire["mouse_mod"] = (mouseMods ?: mainMod).sorted().joinToString(" ")
+        wire["mouse_mod"] = (mouseMods?.let { if (mouseModsMain) it + mainMod else it } ?: mainMod)
+            .sorted().joinToString(" ")
         wire["reserved_top"] = v["monitor.reserved_top"] ?: "0"
         wire["reserved_bottom"] = v["monitor.reserved_bottom"] ?: "0"
         wire["float_packages"] = ""

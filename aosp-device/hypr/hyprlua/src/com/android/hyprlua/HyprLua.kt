@@ -1,5 +1,6 @@
 package com.android.hyprlua
 
+import com.android.hyprtile.Mod
 import com.android.hyprtile.parseColor
 
 /** A window as Lua sees it (`hl.get_windows`). */
@@ -78,8 +79,15 @@ interface LuaHost {
  * HyprLauncher's Lua runtime (Phase D5): loads init.lua into a fresh sandboxed [LuaState]
  * with the `hl` API (prelude.lua), keeps it for event hooks, Lua binds, timers and bar
  * modules, and keeps the last good state when a new configuration fails. One thread only.
+ *
+ * [deviceMainMod] is `shell.main_mod` when neither init.lua nor Settings sets it (hyprtile's
+ * deviceMainMod: ALT on Waydroid, SUPER on real hardware).
  */
-class HyprLua(private val host: LuaHost, private val isKey: (String) -> Boolean) {
+class HyprLua(
+    private val host: LuaHost,
+    private val deviceMainMod: Set<Mod> = setOf(Mod.ALT),
+    private val isKey: (String) -> Boolean,
+) {
 
     sealed interface Result {
         data class Loaded(val config: HyprConfig) : Result
@@ -113,7 +121,7 @@ class HyprLua(private val host: LuaHost, private val isKey: (String) -> Boolean)
      * error, `init.lua:LINE: message`. A bad setting is skipped with a warning.
      */
     fun load(source: String, name: String = "init.lua", settings: Map<String, String?> = emptyMap()): Result {
-        val b = ConfigBuilder(isKey)
+        val b = ConfigBuilder(deviceMainMod, isKey)
         val newTimers = HashMap<String, Timer>()
         val s = try {
             LuaState(::onHost)
@@ -129,6 +137,14 @@ class HyprLua(private val host: LuaHost, private val isKey: (String) -> Boolean)
             s.run(source, "@$name")
             base = ShellSettings.values(b)
             ShellSettings.apply(b, settings).forEach(b::warn)
+            // The default binds last, so they can read the final shell.terminal and
+            // shell.file_manager; they go under init.lua's binds all the same.
+            b.beginDefaults()
+            try {
+                s.run(SHELL_DEFAULTS, "=shell-defaults.lua")
+            } finally {
+                b.endDefaults()
+            }
             b.build()
         } catch (e: LuaException) {
             s.close()
@@ -411,6 +427,9 @@ class HyprLua(private val host: LuaHost, private val isKey: (String) -> Boolean)
             HyprLua::class.java.getResourceAsStream("prelude.lua")!!.bufferedReader().readText()
         }
 
+        /** The default binds (shell.default_binds), run after every init.lua. */
+        val SHELL_DEFAULTS: String by lazy { resource("shell-defaults.lua") }
+
         /** The default init.lua, copied for the user on first run. */
         val DEFAULT_INIT: String by lazy { resource("default-init.lua") }
 
@@ -421,6 +440,32 @@ class HyprLua(private val host: LuaHost, private val isKey: (String) -> Boolean)
 
         private fun resource(name: String): String =
             HyprLua::class.java.getResourceAsStream(name)!!.bufferedReader().readText()
+
+        /** The default files by path next to init.lua: init.lua and the modules it requires. */
+        val DEFAULT_FILES: Map<String, String> by lazy { mapOf("init.lua" to DEFAULT_INIT) + DEFAULT_MODULES }
+
+        /** SHA-256 (hex) of the default files earlier builds wrote, by path (old-defaults.txt). */
+        private val OLD_DEFAULTS: Map<String, Set<String>> by lazy {
+            resource("old-defaults.txt").lines().map { it.trim() }
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .map { it.substringBefore(' ') to it.substringAfter(' ').trim() }
+                .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }
+        }
+
+        /**
+         * The current default for [path] (`init.lua`, `binds.lua`) when [text] is a default an
+         * earlier build wrote there, byte for byte (never edited); null when the user changed
+         * it or it is already the current one. The launcher replaces such files at start, so
+         * an untouched configuration follows new defaults (the device's main modifier) while
+         * an edited one is never touched.
+         */
+        fun upgradedDefault(path: String, text: String): String? {
+            val current = DEFAULT_FILES[path] ?: return null
+            if (text == current) return null
+            val digest = java.security.MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
+            val hex = digest.joinToString("") { "%02x".format(it) }
+            return if (hex in OLD_DEFAULTS[path].orEmpty()) current else null
+        }
 
         /** An error without Lua's stack traceback, which only the log gets. */
         fun firstLines(message: String?): String =

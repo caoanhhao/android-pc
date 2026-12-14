@@ -17,7 +17,6 @@ import com.android.hyprtile.MouseBind
 import com.android.hyprtile.MouseBinds
 import com.android.hyprtile.MouseInput
 import com.android.hyprtile.parseBind
-import com.android.hyprtile.parseMods
 
 /**
  * Hyprland's mouse binds (D3, E6; docs/hypr-desktop.md, "E6"): the buttons `mouse:272`..`274`
@@ -105,7 +104,6 @@ class HyprMouse(
         val list = o.getStringArray("binds")?.mapNotNull { runCatching { parseBind(it) }.getOrNull() }
         binds = MouseBinds.fromBindList(
             list,
-            defaultMod(),
             pass = o.getString("pass_mouse_when_bound") == "true",
             delayMs = o.getString("scroll_event_delay")?.toLongOrNull() ?: 300,
         )
@@ -227,13 +225,6 @@ class HyprMouse(
         if (meta and KeyEvent.META_ALT_ON != 0) m += Mod.ALT
         if (meta and KeyEvent.META_META_ON != 0) m += Mod.SUPER
         return m
-    }
-
-    /** The modifier of the default mouse binds without a Lua bind list. */
-    private fun defaultMod(): Set<Mod> {
-        val o = controller.configOverrides
-        return runCatching { parseMods(o.getString("mouse_mod") ?: SystemProperties.get("persist.hypr.mod", "ALT")) }
-            .getOrNull()?.takeIf { it.isNotEmpty() } ?: setOf(Mod.ALT)
     }
 
     private companion object {

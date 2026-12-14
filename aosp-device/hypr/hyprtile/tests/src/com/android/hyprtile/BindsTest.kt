@@ -41,17 +41,21 @@ class BindsTest {
     }
 
     @Test
-    fun defaultBindsAreUniqueAndUseTheMainModifier() {
-        val binds = defaultBinds(setOf(Mod.ALT), terminal = "com.termux")
-        assertEquals(binds.size, binds.map { it.mods to it.key }.toSet().size)
-        assertTrue(binds.all { Mod.ALT in it.mods && Mod.SUPER !in it.mods })
-        assertTrue(Bind(setOf(Mod.ALT), "5", "workspace", "5") in binds)
-        assertTrue(Bind(setOf(Mod.ALT, Mod.SHIFT), "9", "movetoworkspace", "9") in binds)
-        assertTrue(Bind(setOf(Mod.ALT), "0", "workspace", "10") in binds)
-        assertTrue(Bind(setOf(Mod.ALT), "Q", "exec", "com.termux") in binds)
-        assertTrue(Bind(setOf(Mod.ALT), "D", "launcher") in binds)
-        assertTrue(Bind(setOf(Mod.ALT), "GRAVE", "overview") in binds)
-        assertTrue(defaultBinds(setOf(Mod.SUPER)).none { it.key == "Q" })
+    fun deviceMainModIsAltOnWaydroidAndSuperElsewhere() {
+        assertEquals(setOf(Mod.ALT), deviceMainMod(waydroid = true))
+        assertEquals(setOf(Mod.SUPER), deviceMainMod(waydroid = false))
+    }
+
+    @Test
+    fun mainModTokenIsTakenOutOfTheKeys() {
+        val (main, rest) = splitMainMod("\$mainMod + SHIFT + Q")
+        assertTrue(main)
+        assertEquals(setOf(Mod.SHIFT) to "Q", parseKeys(rest))
+        assertEquals(true to emptySet<Mod>(), splitMainMod("\$MOD, S").let { it.first to parseKeys(it.second).first })
+        assertEquals(true, splitMainMod("\$main_mod + 1").first)
+        assertEquals(false to "SUPER + Q", splitMainMod("SUPER + Q"))
+        // Not a token: a longer name.
+        assertEquals(false, splitMainMod("\$model + Q").first)
     }
 
     @Test

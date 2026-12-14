@@ -48,44 +48,24 @@ fun parseBind(line: String): Bind {
 }
 
 /**
- * The default binds, after Hyprland's example configuration with [mainMod] as `$mainMod`:
- * workspaces 1-10 (0 is 10), movefocus/movewindow on the arrows (with CTRL SHIFT, movewindow to
- * the monitor in that direction), C killactive, V togglefloating,
- * J togglesplit, F maximize (`fullscreen 1`), SHIFT F fullscreen, E the file manager and,
- * when [terminal] is set, Q the terminal. D and SPACE open HyprLauncher's app launcher (rofi's
- * usual binds), GRAVE its overview (hyprexpo's). TAB goes back to the window focused before
- * (`focuscurrentorlast`, Phase E3; ALT + Tab reaches HyprLauncher as a recents key gesture).
+ * The main modifier when neither init.lua nor Settings > Desktop chooses one: ALT on Waydroid,
+ * where the host's compositor takes SUPER before Android sees it, SUPER on real hardware (the
+ * Galaxy Tab S7's keyboard, the PC). [waydroid] is `ro.boot.android_pc.waydroid=1`.
  */
-fun defaultBinds(
-    mainMod: Set<Mod>,
-    terminal: String? = null,
-    fileManager: String? = "com.android.documentsui",
-): List<Bind> {
-    val shift = mainMod + Mod.SHIFT
-    val binds = ArrayList<Bind>()
-    if (!terminal.isNullOrEmpty()) binds += Bind(mainMod, "Q", "exec", terminal)
-    if (!fileManager.isNullOrEmpty()) binds += Bind(mainMod, "E", "exec", fileManager)
-    binds += Bind(mainMod, "D", "launcher")
-    binds += Bind(mainMod, "SPACE", "launcher")
-    binds += Bind(mainMod, "GRAVE", "overview")
-    binds += Bind(mainMod, "TAB", "focuscurrentorlast")
-    binds += Bind(mainMod, "C", "killactive")
-    binds += Bind(mainMod, "V", "togglefloating")
-    binds += Bind(mainMod, "J", "togglesplit")
-    binds += Bind(mainMod, "F", "fullscreen", "1")
-    binds += Bind(shift, "F", "fullscreen", "0")
-    for ((key, dir) in listOf("LEFT" to "l", "RIGHT" to "r", "UP" to "u", "DOWN" to "d")) {
-        binds += Bind(mainMod, key, "movefocus", dir)
-        binds += Bind(shift, key, "movewindow", dir)
-        binds += Bind(shift + Mod.CTRL, key, "movewindow", "mon:$dir")
-    }
-    for (n in 1..10) {
-        val key = "${n % 10}"
-        binds += Bind(mainMod, key, "workspace", "$n")
-        binds += Bind(shift, key, "movetoworkspace", "$n")
-    }
-    return binds
+fun deviceMainMod(waydroid: Boolean): Set<Mod> = if (waydroid) setOf(Mod.ALT) else setOf(Mod.SUPER)
+
+/**
+ * Takes the main-modifier token out of a bind's keys: `$mainMod + Q`, `$mod SHIFT, Q` (any case).
+ * Returns whether the token was there and the keys without it; the main modifier is added when
+ * the configuration is built, so `shell.main_mod` (init.lua, Settings or the device's default)
+ * decides it wherever it is set.
+ */
+fun splitMainMod(keys: String): Pair<Boolean, String> {
+    val rest = MAIN_MOD_TOKEN.replace(keys, " ")
+    return (rest != keys) to rest
 }
+
+private val MAIN_MOD_TOKEN = Regex("\\$(main_?mod|mod)(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
 
 /**
  * Parses the keys of a bind as Hyprland's Lua configuration writes them, `SUPER + SHIFT + Q`
