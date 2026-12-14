@@ -75,7 +75,64 @@ test` (data kept): `exfat` in `/proc/filesystems`, `CONFIG_USB_UAS=y`, `mii usbn
 ax88179_178a cdc_ether cdc_ncm` loaded, `/system/bin/{mkfs,fsck}.exfat` present. The hub's
 devices on this build are still to be checked.
 
-## The hypr desktop on an external display: sizes and density
+## The hypr desktop on an external display
+
+With the monitor extended, HyprLauncher puts a bar and its own app launcher on every display
+that shows system decorations (`Desktop.externalBars`, `Desktop.launcherOn`), and
+`SecondaryHomeActivity` is the monitor's home (SECONDARY_HOME). PcSystemUI sends the launcher
+the state of each such display (`HyprTileController.otherDisplays()`), and the dispatcher
+`ondisplay <id> <dispatcher> [args]` runs a dispatcher with display `<id>` as the focused one
+(the bar is not focusable, so a click there cannot move the focus). The flag
+`enable_display_content_mode_management` is on, so `force_desktop_mode_on_external_displays`
+has no effect: Shell gives the monitor its desktop when it becomes desktop eligible.
+
+### Where apps open
+
+Apps open on the display the mouse pointer is on, as Hyprland opens them on the focused
+monitor, which follows the cursor. `HyprTileController.launchDisplayId()` picks, in order:
+
+1. the display of an `ondisplay` dispatcher (the bar's buttons, the launcher on that display);
+2. the display the mouse pointer is on: `InputManager.getCursorPosition(displayId)` is
+   non-null only for the display that has the mouse cursor (PointerChoreographer keeps one
+   mouse pointer per display and moves it with the cursor across the display topology);
+3. the focused display (`FocusTransitionObserver.globallyFocusedDisplayId`), without a mouse.
+
+Every way of opening an app goes through it:
+
+| Path | How |
+|---|---|
+| `ALT + D` (the `launcher` dispatcher) | PcSystemUI fills in the display: `launcher <display>`; the launcher opens there and closes one open on another display |
+| The ALL_APPS key / META alone | HyprLauncher dispatches `launcher` to the shell, which answers as above |
+| The bar's Apps button | the launcher of the bar's own display |
+| Picking an app in a launcher | `ondisplay <launcher's display> exec <component>` |
+| `exec` binds and `hyprctl dispatch exec` | `exec` starts the app with `ActivityOptions.setLaunchDisplayId(launchDisplayId())` |
+
+`exec` takes a component (`com.example/.Main`) as well as a package, and its rules
+(`[workspace 2]`, `[float]`) still match the package.
+
+Before this, the launcher chose the display of the focused window only. An empty desktop on
+the monitor has no focused window, so ALT+D with the pointer on the monitor opened the
+launcher, and then the app, on the tablet.
+
+### The monitor's workspace must be active
+
+Hyprland always shows a workspace on each monitor; Shell does not. After the monitor
+connects, or comes back from mirroring, its desk exists but is not active. WindowManager
+then still holds the display's previous launch root: on 2026-12-14 the display's
+`mLaunchRootTasks` named desk #30, which Shell had "removed" when the display went to mirror
+mode but which WindowManager had moved into display 0's desk #6. `am start --display 2` (and
+the launcher's own launches) then opened in that desk, on the tablet; once SystemUI restarted
+and the task was gone, the same launch threw a `NullPointerException` in
+`TaskDisplayArea.getOrCreateRootTask` (the stale root has no surface) and the start failed
+with error -96.
+
+`exec` therefore first activates the lowest workspace of an external display that has none
+active (`HyprTileController.withActiveDesk`), which registers that desk as the display's
+launch root again; then it starts the app, which hyprtile tiles on that workspace. An app
+that is already running elsewhere is not moved: WindowManager brings its task to front where
+it is ("Failed to put Task ... on display 2"); move it with the mouse or `movewindow`.
+
+### Sizes and density
 
 HyprLauncher puts a bar and an app launcher on every extended display (`Desktop.syncDisplays`,
 `Bar(desktop, display)`, `AppLauncher(desktop, display)`), each in a window context of that
@@ -92,7 +149,7 @@ has density 320 as before). An external bar and launcher remember the density th
 in (`Bar.densityDpi`) and are made anew when the display's density changes (Settings'
 display size, `wm density <d> -d <id>`).
 
-### Which density for the monitor
+#### Which density for the monitor
 
 Android computes an external display's base density from the EDID size
 (`DisplayDensityConfiguration.calculateBaseDensity`: a 48 dp touch target = 10.4 mm): the
