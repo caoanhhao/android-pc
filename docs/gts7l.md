@@ -2484,7 +2484,7 @@ the tablet runs main's HEAD.
 | Piece | What it does |
 |---|---|
 | `tools/patches/aosp17-projects.tsv` | the AOSP project of each `tools/patches/aosp17-*.patch`, in apply order |
-| `tools/aosp-tree.sh [check\|apply]` | every project = HEAD + its Waydroid patch + its listed patches, compared file by file in a scratch index (~5 s). `apply` only fills in projects still at HEAD; it never reverts. Pruned `prebuilts/` (deletions only) are ok |
+| `tools/aosp-tree.sh [check\|apply]` | every project = HEAD + its Waydroid patch + its listed patches, compared file by file in a scratch index (~5 s). `apply` only fills in projects still at HEAD; it never reverts; it also deletes the directories in `tools/patches/aosp17-prune.tsv` and installs `tools/patches/aosp17-trim.xml` as the local manifest. Deleted files no patch touches in `prebuilts/` are ok |
 | `tools/gts7l-stamp.sh` | input ids of kernel, firmware, Mesa, recovery (their scripts and sources, plus the ids they depend on); each builder writes `out/gts7l/stamps/<part>` |
 | `tools/gts7l-image.sh` | `out/gts7l/images/SOURCE`: build, `kind=main\|test`, commit, branch, and a `problem=` line per difference (uncommitted, behind main, stale part, aosp/ differs) |
 | `tools/gts7l-android-flash.sh` | appends `flashed`/`booted`/`failed` to `out/gts7l/flashed.log`; `booted` only when adb reports the written build |

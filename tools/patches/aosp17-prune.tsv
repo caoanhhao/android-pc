@@ -1,0 +1,34 @@
+# Directories of AOSP prebuilt projects that are deleted from the shared aosp/ tree to save disk:
+# toolchains Soong does not use. Clang: only the release's RELEASE_BUILD_CLANG_VERSION
+# (build/release/flag_values/cp2a) is used, by bindgen too after aosp17-soong-bindgen-clang.patch;
+# ClangDefaultVersion in build/soong/cc/config/global.go is overridden by it. Rust: only
+# RustDefaultVersion (build/soong/rust/config/global.go). These live inside one git project each,
+# so a local manifest <remove-project> cannot drop them: tools/aosp-tree.sh apply deletes them
+# (again after a repo sync that brought them back) and check reports them while present. Their
+# deleted files do not count as local changes. Whole projects are dropped in
+# tools/patches/aosp17-trim.xml instead. See docs/aosp-build.md "Pruned prebuilts".
+# project	directory
+prebuilts/clang/host/linux-x86	clang-r547379
+prebuilts/clang/host/linux-x86	clang-r563880c
+prebuilts/clang/host/linux-x86	clang-r584948
+prebuilts/clang/host/linux-x86	clang-r596125
+prebuilts/rust-toolchain/linux-x86	1.91.1
+prebuilts/rust-toolchain/linux-x86	1.92.0
+prebuilts/rust-toolchain/linux-musl-x86	1.91.1
+prebuilts/rust-toolchain/linux-musl-x86	1.92.0
+prebuilts/rust-toolchain/linux-musl-x86	1.93.1
+prebuilts/android-emulator	darwin-x86_64
+prebuilts/android-emulator	linux-x86_64
+prebuilts/remoteexecution-client	0.159.2.996d35d3
+prebuilts/remoteexecution-client	latest
+prebuilts/remoteexecution-client	stable
+prebuilts/remoteexecution-client	test
+prebuilts/remoteexecution-client	live/bootstrap
+prebuilts/remoteexecution-client	live/credshelper
+prebuilts/remoteexecution-client	live/dumpstats
+prebuilts/remoteexecution-client	live/metricsuploader
+prebuilts/remoteexecution-client	live/reclientreport
+prebuilts/remoteexecution-client	live/remotetool
+prebuilts/remoteexecution-client	live/reproxy
+prebuilts/remoteexecution-client	live/reproxystatus
+prebuilts/remoteexecution-client	live/scandeps_server

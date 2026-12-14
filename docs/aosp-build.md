@@ -20,14 +20,56 @@ AOSP 16 and the Rust kernel that ran on it live on the `aosp-16` branch.
   (`aosp/f1-sync.sh`). The 16 → 17 sync took about 20 minutes.
 - A local change in a project blocks its checkout (`repo sync` reports
   `platform/build/release checkout ... failed`). Revert it, then `repo sync -l`.
-- Local manifest `aosp/.repo/local_manifests/trim.xml` drops unused device trees
-  (amlogic yukawa, linaro hikey/dragonboard, google trout, google_car, atv).
+- Local manifest `aosp/.repo/local_manifests/trim.xml` (a copy of
+  `tools/patches/aosp17-trim.xml`, installed by `tools/aosp-tree.sh apply`) drops unused device
+  trees (amlogic yukawa, linaro hikey/dragonboard, google trout, google_car, atv).
   **`device/generic/car` must stay on AOSP 17:**
   `system/software_defined_vehicle/samples` (group `swcar`) depends on
   `device.generic.car.emulator-aidl-latest-ndk-defaults`. Excluding the whole `swcar`
   group instead breaks `platform_testing/libraries/sdv`.
 - Sizes (AOSP 17): `.repo` 46 GB, checkout ~105 GB, `out/` 143 GB,
   `cvd-home/` ~23 GB with a running instance.
+
+## Pruned prebuilts (2026-12-14)
+
+Only the toolchains Soong uses stay in `aosp/prebuilts`: clang `RELEASE_BUILD_CLANG_VERSION`
+of the release (`build/release/flag_values/cp2a`: `clang-r584948b`; it overrides
+`ClangDefaultVersion` `clang-r584948` in `build/soong/cc/config/global.go`) and Rust
+`RustDefaultVersion` (`build/soong/rust/config/global.go`, `1.93.1`). This freed about 20 GB of
+checkout.
+
+- **bindgen** pins its own clang (`bindgenClangVersion` in `build/soong/rust/bindgen.go`,
+  `clang-r584948`, the only user of that directory).
+  `tools/patches/aosp17-soong-bindgen-clang.patch` points it at `clang-r584948b` so one clang
+  serves the whole build (same LLVM 22).
+- **Directories inside a project** (old clang versions, `clang-r584948`, old Rust versions, the
+  musl Rust toolchains, the Android emulator binaries, the RBE client) are listed in
+  `tools/patches/aosp17-prune.tsv`. A local manifest
+  cannot drop part of a project, so `tools/aosp-tree.sh apply` deletes them (again after a
+  `repo sync` that restored them) and `check` reports `unpruned:` while one is present. Deleted
+  files no patch touches do not count as local changes of a `prebuilts/` project.
+  - Kept: `clang-stable` (`libclang` filegroup) and `clang-3289846` (`clang-libncurses.so.5`),
+    both used by `prebuilts/clang/host/linux-x86/Android.bp`.
+  - `prebuilts/clang/host/linux-x86/Android.bp` lists the old clang directories in the
+    `trusty_dirgroup_prebuilts_clang_host_linux-x86` dirgroup;
+    `tools/patches/aosp17-clang-trusty-dirgroup.patch` drops the pruned ones (Trusty is not
+    built here).
+  - `prebuilts/android-emulator` stays as a project: `device/generic/trusty` and
+    `trusty/vendor/google/aosp/scripts` depend on its `trusty_qemu_system_aarch64` module
+    (`trusty-x86_64/`, 224 MB), and Soong analysis fails without it. Only `darwin-x86_64` and
+    `linux-x86_64` (the emulator, 1.7 GB) are pruned; `envsetup.sh` adds the latter to `PATH`
+    only when it exists.
+- `prebuilts/remoteexecution-client` (RBE/reclient) stays as a project for the same reason:
+  `art/test/Android.run-test.bp` genrules list its `rewrapper` module as a tool (they run it only
+  with `RBE_server_address` set). Everything but `Android.bp` and `live/rewrapper` (17 MB) is
+  pruned (1.6 GB). Soong itself only reaches the directory with `USE_RBE=true`
+  (`ui/build/config.go` `rbeDir`, `rbe.go`, `siso_config/main.star` under `use_reclient`).
+- Whole projects that nothing needs would go in `tools/patches/aosp17-trim.xml` as
+  `<remove-project>` (installed by `tools/aosp-tree.sh apply`); none of the pruned prebuilts
+  qualifies.
+- The git objects of the pruned directories stay in `aosp/.repo/project-objects` (a checkout of
+  another revision would need them).
+- The gts7l kernel's clang (`clang-r596125`) lives in `toolchains/`, not in `aosp/prebuilts`.
 
 ## Product and release: `aosp_cf_x86_64_only_phone-cp2a-userdebug`
 

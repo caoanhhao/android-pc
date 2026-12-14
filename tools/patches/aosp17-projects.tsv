@@ -4,6 +4,7 @@
 # shared aosp/ tree gets a line here in the same commit.
 # patch	project
 aosp17-soong-gomemlimit.patch	build/soong
+aosp17-soong-bindgen-clang.patch	build/soong
 aosp17-bionic-static-tls-surplus.patch	bionic
 aosp17-angle-astcenc.patch	external/angle
 aosp17-minigbm-drop-master.patch	external/minigbm
@@ -35,3 +36,4 @@ aosp17-settings-udfps-enroll-landscape.patch	packages/apps/Settings
 aosp17-vold-pc-disk-guard.patch	system/vold
 aosp17-turnip-two-gfx-queues.patch	external/mesa3d
 aosp17-turnip-debug-app.patch	external/mesa3d
+aosp17-clang-trusty-dirgroup.patch	prebuilts/clang/host/linux-x86

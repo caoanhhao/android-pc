@@ -1,0 +1,15 @@
+diff --git a/rust/bindgen.go b/rust/bindgen.go
+index dca0791..138482b 100644
+--- a/rust/bindgen.go
++++ b/rust/bindgen.go
+@@ -33,7 +33,9 @@ var (
+ 	}
+ 
+ 	// bindgen should specify its own Clang revision so updating Clang isn't potentially blocked on bindgen failures.
+-	bindgenClangVersion = "clang-r584948"
++	// Local (android-pc): the release's clang (RELEASE_BUILD_CLANG_VERSION), the only one kept
++	// in prebuilts/clang (tools/patches/aosp17-prune.tsv).
++	bindgenClangVersion = "clang-r584948b"
+ 
+ 	_ = pctx.VariableFunc("bindgenClangVersion", func(ctx android.PackageVarContext) string {
+ 		if override := ctx.Config().Getenv("LLVM_BINDGEN_PREBUILTS_VERSION"); override != "" {

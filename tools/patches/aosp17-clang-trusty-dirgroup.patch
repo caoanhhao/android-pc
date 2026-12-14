@@ -1,0 +1,16 @@
+diff --git a/Android.bp b/Android.bp
+index 6737260..084a6c3 100644
+--- a/Android.bp
++++ b/Android.bp
+@@ -660,9 +660,9 @@ filegroup {
+ 
+ dirgroup {
+     name: "trusty_dirgroup_prebuilts_clang_host_linux-x86",
++    // Local (android-pc): clang-r547379 and clang-r563880c are pruned
++    // (tools/patches/aosp17-prune.tsv); Trusty is not built here.
+     dirs: [
+-        "clang-r547379",
+-        "clang-r563880c",
+         "clang-r584948b",
+     ],
+     visibility: ["//trusty/vendor/google/aosp/scripts"],
