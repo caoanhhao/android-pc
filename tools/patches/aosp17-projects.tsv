@@ -15,6 +15,7 @@ aosp17-boot-biometric-unlock.patch	frameworks/base
 aosp17-credman-empty-ui.patch	frameworks/base
 aosp17-ime-show-with-hard-keyboard.patch	frameworks/base
 aosp17-input-hypr-repeat-binds.patch	frameworks/base
+aosp17-input-hypr-meta-binds.patch	frameworks/base
 aosp17-lockdown-biometric.patch	frameworks/base
 aosp17-microg-signature-spoofing.patch	frameworks/base
 aosp17-play-store-user-app.patch	frameworks/base

@@ -10,16 +10,17 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
 import android.os.SystemProperties
+import android.util.DisplayMetrics
 import android.util.Log
 import android.util.TypedValue
 import android.view.Display
+import android.view.WindowManagerGlobal
 import com.android.hyprlua.BarConfig
 import com.android.hyprlua.WallpaperConfig
 import com.android.hyprtile.AnimationConfig
 import com.android.hyprtile.Bind
 import com.android.hyprtile.Mod
 import com.android.hyprtile.TouchGesture
-import com.android.hyprtile.defaultBinds
 import com.android.hyprtile.defaultTouchBinds
 import com.android.hyprtile.parseBind
 import com.android.hyprshell.IHyprReply
@@ -59,9 +60,9 @@ class Desktop private constructor(context: Context) {
 
     private val listener = object : IHyprShellListener.Stub() {
         override fun onStateChanged(displayId: Int, state: Bundle) {
-            if (displayId != Display.DEFAULT_DISPLAY) return
             val parsed = ShellState.from(state)
-            handler.post { setState(parsed) }
+            if (displayId == Display.DEFAULT_DISPLAY) handler.post { setState(parsed) }
+            else handler.post { externalBars[displayId]?.update(parsed) }
         }
 
         override fun onEvent(name: String, data: String) {
@@ -72,10 +73,11 @@ class Desktop private constructor(context: Context) {
         override fun onDispatch(name: String, arg: String) {
             handler.post {
                 when (name) {
-                    "launcher" -> launcher.toggle()
+                    // The shell names the display (the pointer's, or `ondisplay`'s).
+                    "launcher" -> toggleLauncherOn(arg.trim().toIntOrNull() ?: focusedDisplay())
                     "overview", "hyprexpo:expo" -> overview.toggle()
                     "lua" -> lua.callBind(arg)
-                    "bar" -> bar.dispatch(arg.trim())
+                    "bar" -> allBars().forEach { it.dispatch(arg.trim()) }
                     "reload" -> lua.reloadNow()
                     "wallpaper" -> wallpapers.dispatch(arg)
                 }
@@ -94,6 +96,9 @@ class Desktop private constructor(context: Context) {
         apps.load()
         bar.show()
         notifier.setTop(bar.reservedTop)
+        val dm = context.getSystemService(DisplayManager::class.java)
+        dm.registerDisplayListener(displayListener, handler)
+        syncDisplays()
         registerKeyGestures()
         wallpapers.start()
         lua.start()
@@ -122,7 +127,7 @@ class Desktop private constructor(context: Context) {
                     KeyGestureEvent.KEY_GESTURE_TYPE_RECENT_APPS -> if (complete) {
                         tabBind(setOf(Mod.SUPER))?.let { runBind(it) } ?: overview.toggle()
                     }
-                    KeyGestureEvent.KEY_GESTURE_TYPE_ALL_APPS -> if (complete) launcher.toggle()
+                    KeyGestureEvent.KEY_GESTURE_TYPE_ALL_APPS -> if (complete) toggleLauncher()
                 }
             }
         }
@@ -148,10 +153,10 @@ class Desktop private constructor(context: Context) {
         shell = s
         Log.i(TAG, "IHyprShell ${if (s != null) "connected" else "missing"}")
         if (s == null) return
-        val top = bar.reservedTop
+        val reserved = allBars().map { it.displayId to it.reservedTop }
         shellCall {
             it.addListener(listener)
-            it.setReserved(Display.DEFAULT_DISPLAY, top, 0)
+            for ((id, top) in reserved) it.setReserved(id, top, 0)
         }
         lua.onShellAttached()
     }
@@ -162,30 +167,144 @@ class Desktop private constructor(context: Context) {
             var a = AnimationConfig()
             for (line in w.lists["bezier"].orEmpty()) a = runCatching { a.withBezier(line) }.getOrDefault(a)
             for (line in w.lists["animation"].orEmpty()) a = runCatching { a.withAnimation(line) }.getOrDefault(a)
-            bar.anims = a
-            bar.animationsEnabled = w.values["animations"] != "false"
+            barAnims = a
+            barAnimations = w.values["animations"] != "false"
         }
-        bar.configure(cfg, workspaceNames)
+        barConfig = cfg to workspaceNames
+        allBars().forEach { configureBar(it) }
+    }
+
+    private var barAnims = AnimationConfig()
+    private var barAnimations = true
+    private var barConfig: Pair<BarConfig, Map<Int, String>>? = null
+
+    private fun configureBar(b: Bar) {
+        b.anims = barAnims
+        b.animationsEnabled = barAnimations
+        barConfig?.let { (cfg, names) -> b.configure(cfg, names) }
     }
 
     /** init.lua's `wallpaper.*` (Wallpapers). */
     fun applyWallpaper(cfg: WallpaperConfig) = wallpapers.configure(cfg)
 
     /** The bar's strip changed (height, hidden, shown): it moves the tiles and the messages. */
-    fun barReserved() {
-        val top = bar.reservedTop
-        notifier.setTop(top)
-        shellCall { it.setReserved(Display.DEFAULT_DISPLAY, top, 0) }
+    fun barReserved(b: Bar = bar) {
+        val top = b.reservedTop
+        val id = b.displayId
+        if (id == Display.DEFAULT_DISPLAY) notifier.setTop(top)
+        shellCall { it.setReserved(id, top, 0) }
+    }
+
+    // ---- other displays (docs/gts7l-usbc-hub.md, "The hypr desktop on an external display") ----
+
+    /** The bars on the other displays that show system decorations (an extended monitor). */
+    private val externalBars = HashMap<Int, Bar>()
+    private val externalLaunchers = HashMap<Int, AppLauncher>()
+
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = syncDisplays()
+        override fun onDisplayRemoved(displayId: Int) = syncDisplays()
+        override fun onDisplayChanged(displayId: Int) = syncDisplays()
+    }
+
+    fun allBars(): List<Bar> = listOf(bar) + externalBars.values
+
+    /**
+     * Opens or closes the launcher on the display the pointer is on: the shell knows which one
+     * and answers with the `launcher <display>` dispatcher; without the shell, on the focused one.
+     */
+    fun toggleLauncher() {
+        if (shell != null) dispatch("launcher") else toggleLauncherOn(focusedDisplay())
+    }
+
+    /** Toggles the launcher on [displayId]; one open on another display closes. */
+    private fun toggleLauncherOn(displayId: Int) {
+        val target = launcherOn(displayId)
+        (listOf(launcher) + externalLaunchers.values).filter { it !== target }.forEach { it.hide() }
+        target.toggle()
     }
 
     /**
-     * The bind on [mods] + Tab: from init.lua (its list has the defaults in it), or the default
-     * binds before init.lua loaded.
+     * Starts [app] on [displayId] through the shell's `exec`, which first gives an external
+     * display without an active workspace one (else WindowManager may send the launch to the
+     * tablet); without the shell, directly.
+     */
+    fun launch(app: App, displayId: Int) {
+        if (shell != null) {
+            dispatch("ondisplay", "$displayId exec ${app.component.flattenToShortString()}")
+        } else {
+            apps.launch(app, displayId)
+        }
+    }
+
+    /** The app launcher on [displayId]: the default display's, or one of its own on another. */
+    fun launcherOn(displayId: Int): AppLauncher {
+        if (displayId == Display.DEFAULT_DISPLAY) return launcher
+        val display = context.getSystemService(DisplayManager::class.java).getDisplay(displayId)
+            ?: return launcher
+        return externalLaunchers.getOrPut(displayId) { AppLauncher(this, display) }
+    }
+
+    /** The display of the focused window, from the shells' states; the default one without. */
+    private fun focusedDisplay(): Int {
+        val focused = state.focusedTask
+        if (focused < 0 || state.windows.any { it.taskId == focused }) return Display.DEFAULT_DISPLAY
+        return externalBars.entries.firstOrNull { (_, b) -> b.state.windows.any { it.taskId == focused } }?.key
+            ?: Display.DEFAULT_DISPLAY
+    }
+
+    /**
+     * A bar on every other display that shows system decorations (WindowManager's
+     * shouldShowSystemDecors: an extended external monitor, not a mirrored, private or
+     * presentation-only one); bars on displays that went away or stopped showing them go.
+     */
+    private fun syncDisplays() {
+        val dm = context.getSystemService(DisplayManager::class.java)
+        val wanted = dm.displays.filter { d ->
+            d.displayId != Display.DEFAULT_DISPLAY && d.isValid &&
+                (d.flags and Display.FLAG_PRIVATE) == 0 &&
+                runCatching {
+                    WindowManagerGlobal.getWindowManagerService()?.shouldShowSystemDecors(d.displayId) == true
+                }.getOrDefault(false)
+        }.associateBy { it.displayId }
+        for (id in externalBars.keys - wanted.keys) {
+            Log.i(TAG, "bar off display $id")
+            externalBars.remove(id)?.remove()
+            externalLaunchers.remove(id)?.hide()
+            shellCall { it.setReserved(id, 0, 0) }
+        }
+        for ((id, d) in wanted) {
+            val density = DisplayMetrics().also { d.getRealMetrics(it) }.densityDpi
+            externalBars[id]?.let { old ->
+                if (old.densityDpi == density) return@let
+                // The display's size changed (Settings' display size, `wm density -d`): the
+                // bar and launcher are laid out in pixels of the old density, so make them anew.
+                Log.i(TAG, "display $id density ${old.densityDpi} -> $density")
+                externalBars.remove(id)?.remove()
+                externalLaunchers.remove(id)?.hide()
+            }
+            if (id in externalBars) continue
+            Log.i(TAG, "bar on display $id (${d.name})")
+            val b = try {
+                Bar(this, d).also { configureBar(it); it.show() }
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "bar on display $id: $e")
+                continue
+            }
+            externalBars[id] = b
+            barReserved(b)
+            lua.restartModules()
+        }
+    }
+
+    /**
+     * The bind on [mods] + Tab: from the configuration the shell has (its list has the defaults
+     * in it; before init.lua loaded, the last good one), none without one.
      */
     private fun tabBind(mods: Set<Mod>): Bind? {
-        val binds = lua.current?.wire?.lists?.get("binds")
+        val binds = lua.wire?.lists?.get("binds")
             ?.mapNotNull { runCatching { parseBind(it) }.getOrNull() }
-            ?: defaultBinds(setOf(Mod.ALT))
+            ?: emptyList()
         return binds.lastOrNull { it.baseKey == "TAB" && it.mods == mods }
     }
 
@@ -255,12 +374,9 @@ class Desktop private constructor(context: Context) {
     /** Closes the launcher and the overview (HOME pressed, an app opened). */
     fun closePanels() {
         launcher.hide()
+        externalLaunchers.values.forEach { it.hide() }
         overview.hide()
     }
-
-    fun dp(v: Float): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, context.resources.displayMetrics)
-            .toInt()
 
     companion object {
         const val TAG = "HyprLauncher"
@@ -272,3 +388,11 @@ class Desktop private constructor(context: Context) {
             instance ?: synchronized(this) { instance ?: Desktop(context).also { instance = it } }
     }
 }
+
+/**
+ * [v] dp in pixels on this context's display: a display or window context created for a display
+ * has that display's density (an external monitor's is not the default display's), so each
+ * window of the shell sizes itself from its own context, never from the application's.
+ */
+fun Context.dp(v: Float): Int =
+    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()

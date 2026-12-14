@@ -14,6 +14,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Binder
 import android.text.TextUtils
 import android.util.Log
+import android.view.Display
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -62,15 +63,18 @@ import com.android.hyprtile.BarVisibility
  * a revealed bar floats over the windows without moving them. It slides in and out with the
  * `layersIn`/`layersOut` animations (style `fade` fades instead).
  */
-class Bar(private val desktop: Desktop) {
-    private val ctx: Context = desktop.context.createDisplayContext(desktop.display)
+class Bar(private val desktop: Desktop, val display: Display = desktop.display) {
+    val displayId: Int = display.displayId
+    private val ctx: Context = desktop.context.createDisplayContext(display)
         .createWindowContext(TYPE_STATUS_BAR_ADDITIONAL, null)
     private val wm = ctx.getSystemService(WindowManager::class.java)
+    /** The display's density when the bar was made: its sizes are in pixels of this density. */
+    val densityDpi: Int = ctx.resources.configuration.densityDpi
     private val insetsOwner = Binder()
     var config = BarConfig()
         private set
     /** The bar's height in pixels, whether it shows or not. */
-    var heightPx = desktop.dp(config.heightDp.toFloat())
+    var heightPx = ctx.dp(config.heightDp.toFloat())
         private set
     private val vis = BarVisibility(config.autohide, config.autohideDelayMs)
     /** The strip the bar keeps out of the work area: its height while it reserves, else 0. */
@@ -79,7 +83,8 @@ class Bar(private val desktop: Desktop) {
     var anims = AnimationConfig()
     var animationsEnabled = true
     private var names: Map<Int, String> = emptyMap()
-    private var state = ShellState.EMPTY
+    var state = ShellState.EMPTY
+        private set
 
     private val root = LinearLayout(ctx)
     private val workspaces = LinearLayout(ctx)
@@ -124,7 +129,7 @@ class Bar(private val desktop: Desktop) {
     init {
         root.orientation = LinearLayout.HORIZONTAL
         root.gravity = Gravity.CENTER_VERTICAL
-        root.setPadding(desktop.dp(6f), 0, desktop.dp(6f), 0)
+        root.setPadding(ctx.dp(6f), 0, ctx.dp(6f), 0)
 
         workspaces.orientation = LinearLayout.HORIZONTAL
         workspaces.gravity = Gravity.CENTER_VERTICAL
@@ -136,14 +141,14 @@ class Bar(private val desktop: Desktop) {
         running.gravity = Gravity.CENTER_VERTICAL
         clock.textSize = 13f
         clock.typeface = Typeface.DEFAULT_BOLD
-        clock.setPadding(desktop.dp(10f), 0, desktop.dp(6f), 0)
+        clock.setPadding(ctx.dp(10f), 0, ctx.dp(6f), 0)
 
         // waybar: scrolling over the workspaces steps through them.
         root.setOnGenericMotionListener { _, ev ->
             if (ev.action == MotionEvent.ACTION_SCROLL &&
                 ev.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) {
                 val v = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                if (v != 0f) desktop.dispatch("workspace", if (v < 0) "e+1" else "e-1")
+                if (v != 0f) act("workspace", if (v < 0) "e+1" else "e-1")
                 true
             } else {
                 false
@@ -169,7 +174,7 @@ class Bar(private val desktop: Desktop) {
         }
         val heightChanged = cfg.heightDp != config.heightDp
         config = cfg
-        heightPx = desktop.dp(cfg.heightDp.toFloat())
+        heightPx = ctx.dp(cfg.heightDp.toFloat())
         if (heightChanged) {
             root.layoutParams = FrameLayout.LayoutParams(MATCH_PARENT, heightPx, Gravity.TOP)
             if (!onScreen) root.translationY = -heightPx.toFloat()
@@ -269,7 +274,7 @@ class Bar(private val desktop: Desktop) {
         val top = reservedTop
         if (top == reportedTop) return
         reportedTop = top
-        desktop.barReserved()
+        desktop.barReserved(this)
     }
 
     /** Slides (or fades) the content in or out with the layersIn/layersOut animation. */
@@ -352,7 +357,7 @@ class Bar(private val desktop: Desktop) {
     }
 
     private fun module(name: String): View? = when (name) {
-        "apps" -> button("▦  Apps") { desktop.launcher.toggle() }
+        "apps" -> button("▦  Apps") { desktop.launcherOn(displayId).toggle() }
         "workspaces" -> workspaces.also { it.layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT) }
         "title" -> title.also { it.layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT) }
         "windows" -> running.also { it.layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT) }
@@ -394,11 +399,27 @@ class Bar(private val desktop: Desktop) {
         wm.addView(frame, params())
     }
 
+    /** Takes the bar off its display (the display went away or stopped showing decorations). */
+    fun remove() {
+        animator?.cancel()
+        desktop.handler.removeCallbacks(hideTimer)
+        if (shown) runCatching { wm.removeViewImmediate(frame) }
+        shown = false
+    }
+
+    /**
+     * Runs a dispatcher for this bar's display: as is on the default display, through
+     * `ondisplay` on another one (the click does not move the focus there).
+     */
+    private fun act(name: String, arg: String) =
+        if (displayId == Display.DEFAULT_DISPLAY) desktop.dispatch(name, arg)
+        else desktop.dispatch("ondisplay", "$displayId $name $arg")
+
     private fun params(): WindowManager.LayoutParams {
         val full = onScreen || slidingOut
         val touchable = full || vis.edgeStrip
         val lp = WindowManager.LayoutParams(
-            MATCH_PARENT, if (full) heightPx else maxOf(2, desktop.dp(EDGE_DP)),
+            MATCH_PARENT, if (full) heightPx else maxOf(2, ctx.dp(EDGE_DP)),
             TYPE_STATUS_BAR_ADDITIONAL,
             FLAG_NOT_FOCUSABLE or FLAG_LAYOUT_IN_SCREEN or FLAG_SPLIT_TOUCH or
                 (if (touchable) 0 else FLAG_NOT_TOUCHABLE),
@@ -427,8 +448,8 @@ class Bar(private val desktop: Desktop) {
         // Only the active and the occupied workspaces, as waybar's hyprland/workspaces (E2).
         for (n in s.shown()) {
             val occupied = s.windows.any { it.workspace == n }
-            val b = button(names[n] ?: "$n") { desktop.dispatch("workspace", "$n") }
-            b.minWidth = desktop.dp(26f)
+            val b = button(names[n] ?: "$n") { act("workspace", "$n") }
+            b.minWidth = ctx.dp(26f)
             b.gravity = Gravity.CENTER
             when {
                 n == s.active -> {
@@ -438,16 +459,16 @@ class Bar(private val desktop: Desktop) {
                 occupied -> b.setTextColor(config.foreground)
                 else -> b.setTextColor(DIM)
             }
-            workspaces.addView(b, LinearLayout.LayoutParams(WRAP_CONTENT, desktop.dp(22f)).apply {
-                marginStart = desktop.dp(2f)
+            workspaces.addView(b, LinearLayout.LayoutParams(WRAP_CONTENT, ctx.dp(22f)).apply {
+                marginStart = ctx.dp(2f)
             })
         }
         // Special workspaces with windows or shown (E5, waybar's show-special): click toggles.
         for ((_, name) in s.occupiedSpecials()) {
             val b = button(if (name == "special") "S" else "S:$name") {
-                desktop.dispatch("togglespecialworkspace", name)
+                act("togglespecialworkspace", name)
             }
-            b.minWidth = desktop.dp(26f)
+            b.minWidth = ctx.dp(26f)
             b.gravity = Gravity.CENTER
             if (name == s.specialShown) {
                 b.background = pill(config.accent)
@@ -455,8 +476,8 @@ class Bar(private val desktop: Desktop) {
             } else {
                 b.setTextColor(config.foreground)
             }
-            workspaces.addView(b, LinearLayout.LayoutParams(WRAP_CONTENT, desktop.dp(22f)).apply {
-                marginStart = desktop.dp(2f)
+            workspaces.addView(b, LinearLayout.LayoutParams(WRAP_CONTENT, ctx.dp(22f)).apply {
+                marginStart = ctx.dp(2f)
             })
         }
 
@@ -472,16 +493,16 @@ class Bar(private val desktop: Desktop) {
         for (w in s.windows) {
             val icon = ImageView(ctx)
             icon.setImageDrawable(desktop.apps.iconOf(w.packageName))
-            val pad = desktop.dp(3f)
+            val pad = ctx.dp(3f)
             icon.setPadding(pad, pad, pad, pad)
             icon.alpha = if (s.isVisible(w)) 1f else 0.45f
             if (w.taskId == s.focusedTask) icon.background = pill(FOCUS_BG)
             icon.tooltipText = "${w.title.ifEmpty { desktop.apps.label(w.packageName) }} " +
                 "(workspace ${s.label(w.workspace, names)})"
-            icon.setOnClickListener { desktop.dispatch("focuswindow", "${w.taskId}") }
-            val size = desktop.dp(24f)
+            icon.setOnClickListener { act("focuswindow", "${w.taskId}") }
+            val size = ctx.dp(24f)
             running.addView(icon, LinearLayout.LayoutParams(size, size).apply {
-                marginStart = desktop.dp(2f)
+                marginStart = ctx.dp(2f)
             })
         }
     }
@@ -493,7 +514,7 @@ class Bar(private val desktop: Desktop) {
         b.textSize = 13f
         b.typeface = Typeface.DEFAULT_BOLD
         b.gravity = Gravity.CENTER_VERTICAL
-        b.setPadding(desktop.dp(8f), 0, desktop.dp(8f), 0)
+        b.setPadding(ctx.dp(8f), 0, ctx.dp(8f), 0)
         b.setOnClickListener { onClick() }
         return b
     }
@@ -502,18 +523,18 @@ class Bar(private val desktop: Desktop) {
         val v = ImageView(ctx)
         v.setImageResource(res)
         v.imageTintList = ColorStateList.valueOf(config.foreground)
-        val pad = desktop.dp(5f)
+        val pad = ctx.dp(5f)
         v.setPadding(pad, pad, pad, pad)
         v.contentDescription = label
         v.tooltipText = label
         v.setOnClickListener { onClick() }
-        val size = desktop.dp(26f)
-        v.layoutParams = LinearLayout.LayoutParams(size, size).apply { marginStart = desktop.dp(4f) }
+        val size = ctx.dp(26f)
+        v.layoutParams = LinearLayout.LayoutParams(size, size).apply { marginStart = ctx.dp(4f) }
         return v
     }
 
     private fun pill(color: Int) = GradientDrawable().apply {
-        cornerRadius = desktop.dp(8f).toFloat()
+        cornerRadius = ctx.dp(8f).toFloat()
         setColor(color)
     }
 

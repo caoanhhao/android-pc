@@ -17,7 +17,6 @@ import com.android.hyprtile.MouseBind
 import com.android.hyprtile.MouseBinds
 import com.android.hyprtile.MouseInput
 import com.android.hyprtile.parseBind
-import com.android.hyprtile.parseMods
 
 /**
  * Hyprland's mouse binds (D3, E6; docs/hypr-desktop.md, "E6"): the buttons `mouse:272`..`274`
@@ -38,6 +37,11 @@ import com.android.hyprtile.parseMods
  *
  * Hover moves go to [HyprTileController.hoverMoved] (focus follows the mouse).
  *
+ * There is one monitor per display ([start] for each, [stop] when one goes). A gesture belongs
+ * to the monitor of the display it started on: the input dispatcher keeps sending it there when
+ * the pointer crosses onto another display (docs/gts7l-usbc-hub.md, "The hypr desktop on an
+ * external display"), with coordinates in that display's space, past its edges.
+ *
  * Touch (no button) counts as the left button, for `bindm` drags only. Created and fed on
  * Shell's main thread.
  */
@@ -45,8 +49,11 @@ class HyprMouse(
     private val inputManager: InputManager,
     private val controller: HyprTileController,
 ) {
-    private var monitor: InputMonitor? = null
-    private var receiver: InputEventReceiver? = null
+    private class Monitor(val monitor: InputMonitor, val receiver: InputEventReceiver)
+
+    private val monitors = HashMap<Int, Monitor>()
+    /** The display whose monitor the current gesture came to. */
+    private var gestureDisplay = DEFAULT_DISPLAY
     /** A `bindm` drag or resize is in progress. */
     private var active = false
     /** The rest of a pilfered gesture is swallowed (a click bind fired on its press). */
@@ -54,11 +61,15 @@ class HyprMouse(
     private var binds = MouseBinds(emptyList())
 
     fun start(displayId: Int = DEFAULT_DISPLAY) {
-        if (monitor != null) return
-        onConfigChanged()
-        val m = inputManager.monitorGestureInput("hypr-bindm", displayId)
-        monitor = m
-        receiver = object : InputEventReceiver(m.inputChannel, Looper.myLooper()) {
+        if (displayId in monitors) return
+        if (monitors.isEmpty()) onConfigChanged()
+        val m = try {
+            inputManager.monitorGestureInput("hypr-bindm", displayId)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "no mouse binds on display $displayId", e)
+            return
+        }
+        val receiver = object : InputEventReceiver(m.inputChannel, Looper.myLooper()) {
             override fun onInputEvent(event: InputEvent) {
                 var handled = false
                 try {
@@ -70,7 +81,21 @@ class HyprMouse(
                 }
             }
         }
+        monitors[displayId] = Monitor(m, receiver)
         Log.i(TAG, "mouse binds on display $displayId")
+    }
+
+    /** The display is gone: its monitor goes too. */
+    fun stop(displayId: Int) {
+        val m = monitors.remove(displayId) ?: return
+        if (gestureDisplay == displayId && (active || swallowing)) {
+            if (active) controller.mouseUp(0f, 0f, cancelled = true)
+            active = false
+            swallowing = false
+        }
+        m.receiver.dispose()
+        m.monitor.dispose()
+        Log.i(TAG, "mouse binds off display $displayId")
     }
 
     /** Reads the binds again and tells the input dispatcher which scrolls are bound. */
@@ -79,7 +104,6 @@ class HyprMouse(
         val list = o.getStringArray("binds")?.mapNotNull { runCatching { parseBind(it) }.getOrNull() }
         binds = MouseBinds.fromBindList(
             list,
-            defaultMod(),
             pass = o.getString("pass_mouse_when_bound") == "true",
             delayMs = o.getString("scroll_event_delay")?.toLongOrNull() ?: 300,
         )
@@ -99,6 +123,11 @@ class HyprMouse(
             Log.d(TAG, "${MotionEvent.actionToString(e.action)} buttons=${e.buttonState} " +
                 "at ${e.rawX},${e.rawY} history=${e.historySize}")
         }
+        // A gesture under way belongs to the monitor it started on.
+        if ((active || swallowing) && displayId != gestureDisplay &&
+            e.actionMasked != MotionEvent.ACTION_DOWN) {
+            return false
+        }
         when (e.actionMasked) {
             MotionEvent.ACTION_SCROLL -> return onScroll(e)
             // Focus follows the mouse (the controller debounces); the app gets the hover too.
@@ -111,14 +140,16 @@ class HyprMouse(
             MotionEvent.ACTION_DOWN -> {
                 active = false
                 swallowing = false
+                gestureDisplay = displayId
                 controller.clickFocus(displayId, e.rawX, e.rawY)
                 return onPress(e, displayId)
             }
-            MotionEvent.ACTION_MOVE -> if (active) controller.mouseMove(e.rawX, e.rawY)
+            MotionEvent.ACTION_MOVE -> if (active) controller.mouseMove(e.rawX, e.rawY, displayId)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 if (active) {
                     active = false
-                    controller.mouseUp(e.rawX, e.rawY, cancelled = e.actionMasked == MotionEvent.ACTION_CANCEL)
+                    controller.mouseUp(e.rawX, e.rawY,
+                        cancelled = e.actionMasked == MotionEvent.ACTION_CANCEL, displayId = displayId)
                     return true
                 }
                 val was = swallowing
@@ -164,7 +195,7 @@ class HyprMouse(
         val pass = input != null && binds.passes(bind) && !bind.isDragOrResize
         // Pilfer before acting: acting can take longer than a quick click, and once the button
         // is up the app has had the whole click and there is nothing left to pilfer.
-        if (!pass) monitor?.pilferPointers()
+        if (!pass) monitors[displayId]?.monitor?.pilferPointers()
         if (bind.isDragOrResize || (bind.dispatcher == "togglefloating" && bind.arg.isEmpty())) {
             // These act on the window under the pointer, not the focused one.
             val button = when (bind.dispatcher) {
@@ -194,13 +225,6 @@ class HyprMouse(
         if (meta and KeyEvent.META_ALT_ON != 0) m += Mod.ALT
         if (meta and KeyEvent.META_META_ON != 0) m += Mod.SUPER
         return m
-    }
-
-    /** The modifier of the default mouse binds without a Lua bind list. */
-    private fun defaultMod(): Set<Mod> {
-        val o = controller.configOverrides
-        return runCatching { parseMods(o.getString("mouse_mod") ?: SystemProperties.get("persist.hypr.mod", "ALT")) }
-            .getOrNull()?.takeIf { it.isNotEmpty() } ?: setOf(Mod.ALT)
     }
 
     private companion object {

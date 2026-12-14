@@ -367,3 +367,9 @@ CONFIG_QCOMTEE=y
 # (the modprobe of modules.load) never runs.
 CONFIG_QCOM_VADC_COMMON=y
 CONFIG_QCOM_SPMI_ADC5=y
+# USB-C hubs (docs/gts7l-usbc-hub.md): exFAT for USB sticks and cards (vold mounts exfat when
+# the kernel has it and mkfs/fsck.exfat are installed; most sticks over 32 GB come formatted
+# exFAT), and UAS for the SSD enclosures and card readers on docks (usb-storage alone falls
+# back to BOT, which UAS devices also speak, but slower and some refuse).
+CONFIG_EXFAT_FS=y
+CONFIG_USB_UAS=y

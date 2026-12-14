@@ -2583,3 +2583,11 @@ first try of the property, `com.netease.yyvn=sysmem,...`, came out empty in `/ve
 
 Not checked: Artemis/Moonlight (not installed), a real suspend with the cable out, a long
 Where Winds Meet session in the world.
+
+## 38. USB-C hubs: external display and data (2026-12-14)
+
+The Type-C, DP Alt Mode, redriver and DP controller pieces come from gts7xl-mainline and
+match the gts7l's stock wiring. Missing for a hub's data side were exFAT and UAS in the
+kernel, `mkfs.exfat`/`fsck.exfat`, and loading the USB Ethernet drivers; now added. Status,
+limits (DP needs a hub with its own PD power) and the test to run:
+[gts7l-usbc-hub.md](gts7l-usbc-hub.md).

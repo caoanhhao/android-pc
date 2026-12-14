@@ -78,11 +78,15 @@ class HyprShell(
         val events = events(last, state)
         last = state
         ipc.onState(state)
+        // The other displays' states for the launcher's bars there (events stay the default
+        // display's, as Hyprland IPC has them for the focused monitor).
+        val others = controller.otherDisplays().associateWith { controller.state(it) }
         val n = listeners.beginBroadcast()
         for (i in 0 until n) {
             val l = listeners.getBroadcastItem(i)
             try {
                 l.onStateChanged(DEFAULT_DISPLAY, state)
+                for ((id, s) in others) l.onStateChanged(id, s)
                 for ((name, data) in events) l.onEvent(name, data)
             } catch (e: RemoteException) {
                 Log.w(TAG, "listener gone: $e")
@@ -128,6 +132,7 @@ class HyprShell(
         // A new listener gets the current state at once.
         try {
             l.onStateChanged(DEFAULT_DISPLAY, controller.state(DEFAULT_DISPLAY))
+            for (id in controller.otherDisplays()) l.onStateChanged(id, controller.state(id))
         } catch (e: RemoteException) {
             Log.w(TAG, "new listener gone: $e")
         }

@@ -41,7 +41,7 @@ class Notifier(private val desktop: Desktop) {
         error.textSize = 13f
         error.typeface = Typeface.MONOSPACE
         error.setBackgroundColor(ERROR_BG)
-        val pad = desktop.dp(8f)
+        val pad = ctx.dp(8f)
         error.setPadding(pad, pad / 2, pad, pad / 2)
         error.visibility = View.GONE
         root.addView(error, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -92,17 +92,17 @@ class Notifier(private val desktop: Desktop) {
         v.text = text
         v.setTextColor(Bar.FG)
         v.textSize = textSize
-        v.maxWidth = desktop.dp(520f)
-        val pad = desktop.dp(10f)
+        v.maxWidth = ctx.dp(520f)
+        val pad = ctx.dp(10f)
         v.setPadding(pad, pad / 2, pad, pad / 2)
         v.background = GradientDrawable().apply {
-            cornerRadius = desktop.dp(8f).toFloat()
+            cornerRadius = ctx.dp(8f).toFloat()
             setColor(Bar.BG_SOLID)
-            setStroke(desktop.dp(2f), color ?: Bar.ACCENT)
+            setStroke(ctx.dp(2f), color ?: Bar.ACCENT)
         }
         while (list.childCount >= MAX_SHOWN) list.removeViewAt(0)
         list.addView(v, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
-            bottomMargin = desktop.dp(6f)
+            bottomMargin = ctx.dp(6f)
         })
         update()
         desktop.handler.postDelayed({

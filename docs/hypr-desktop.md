@@ -489,7 +489,10 @@ call the same method):
 | `workspace N` / `e±1` | switch desks with the slide (above) |
 | `movetoworkspace N` | move the focused window and follow it |
 | `movefocus l/r/u/d` | brings the neighbour to front (focus follows): the closest window beyond that edge that overlaps on the other axis, ties to the larger overlap; with none, the nearest window wholly beyond the edge (floating ones); nothing at the layout's edge |
-| `movewindow l/r/u/d` | tiled: swaps with that neighbour in the layout tree; floating: moves to that edge of the work area |
+| `movewindow l/r/u/d` | tiled: swaps with that neighbour in the layout tree; floating: moves to that edge of the work area. At the edge of the layout (tiled) or of the work area (floating) the window goes on to the display in that direction, as Hyprland does with monitors |
+| `movewindow mon:<monitor> [silent]` | moves the focused window to another display's active workspace (tiled there, or floating with its size in dp kept); `<monitor>` is `l/r/u/d` (the display topology), `+1`/`-1` (display ids in order, cycling), a display id or `DISPLAY-<id>` (hyprctl's names); `silent` leaves the focus on the display the window left (docs/gts7l-usbc-hub.md, "The hypr desktop on an external display") |
+| `movecurrentworkspacetomonitor <monitor>` | the windows of the active workspace (not the minimized ones) go to the other display's active workspace |
+| `focusmonitor <monitor>` | focuses the top window of that display's active workspace |
 | `togglefloating` | tiled → floating, centred, half the work area's width and two thirds of its height; floating → back into the layout next to the newest tiled window. A window the user floated stays floating (the sync and float rules leave it); apps that declare themselves not resizable tile and float like any other |
 | `togglesplit` | dwindle: flips the split that holds the focused window |
 | `fullscreen 1` | maximize inside the desk: the work area without gaps, the tile is kept; again, and the window goes back to its tile |
@@ -516,7 +519,15 @@ at every start, so a changed modifier or bind replaces the old one. A bind whose
 shortcut already uses, or that AOSP reserves (all of AOSP's system shortcuts use META, plus
 ALT+TAB), is skipped with a log line.
 
-**Default modifier: ALT.** On Waydroid the host's Hyprland takes SUPER before Android sees it,
+**Now (2026-12): Lua only, the modifier per device.** The properties below (`persist.hypr.mod`,
+`persist.hypr.terminal`, `persist.hypr.bind.*`) and the Kotlin default binds are gone: every
+shortcut is a Lua bind (hyprlua's `shell-defaults.lua`, the shipped init.lua and binds.lua, on
+`$mainMod`), the main modifier defaults to ALT on Waydroid and SUPER on real hardware, and the
+shell's binds win over AOSP's META shortcuts (`tools/patches/aosp17-input-hypr-meta-binds.patch`).
+docs/hypr-lua.md, "System shortcuts", has the inventory. The rest of this section is how D2
+started.
+
+**Default modifier (D2): ALT.** On Waydroid the host's Hyprland takes SUPER before Android sees it,
 and every AOSP system shortcut (`InputGestureManager`) is on META, so ALT is the one modifier
 free on both. It is one setting, `persist.hypr.mod` (`ALT`, `SUPER`, `CTRL ALT`, ...); D5's Lua
 sets it. Default binds, after Hyprland's example configuration (`$mod` = ALT):
@@ -527,6 +538,7 @@ sets it. Default binds, after Hyprland's example configuration (`$mod` = ALT):
 | `$mod SHIFT 1`..`9` | `movetoworkspace 1`..`9` |
 | `$mod` arrows | `movefocus l/r/u/d` |
 | `$mod SHIFT` arrows | `movewindow l/r/u/d` |
+| `$mod CTRL SHIFT` arrows | `movewindow mon:l/r/u/d` (to the display in that direction) |
 | `$mod C` | `killactive` |
 | `$mod V` | `togglefloating` |
 | `$mod J` | `togglesplit` |
@@ -716,7 +728,7 @@ style, a quarter second) instead of the example's fade.
 
 Without captions on tiled windows, Hyprland's `bindm` binds are the mouse way to manage them.
 `HyprMouse` is a gesture monitor on the display: a press with the main modifier
-(`persist.hypr.mod`, ALT) on a desktop window of the active desk pilfers the pointer (the app
+(the Lua drag bind's, `$mainMod`) on a desktop window of the active desk pilfers the pointer (the app
 gets a cancel) and:
 
 - **left drag** moves the window: it follows the pointer on its surface; a tiled window dropped

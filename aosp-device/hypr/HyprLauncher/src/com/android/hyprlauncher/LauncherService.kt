@@ -57,7 +57,7 @@ class LauncherService : Service() {
             // QuickStepContract's SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING and ..._OCCLUDED.
             val keyguard = stateFlags and KEYGUARD_SHOWING != 0L &&
                 stateFlags and KEYGUARD_OCCLUDED == 0L
-            desktop.handler.post { desktop.bar.setHiddenByKeyguard(keyguard) }
+            desktop.handler.post { desktop.allBars().forEach { it.setHiddenByKeyguard(keyguard) } }
         }
         override fun onRotationProposal(rotation: Int, isValid: Boolean) {}
         override fun disable(displayId: Int, state1: Int, state2: Int, animate: Boolean) {}

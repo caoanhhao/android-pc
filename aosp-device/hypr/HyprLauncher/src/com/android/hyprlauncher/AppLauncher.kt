@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -34,8 +35,8 @@ import com.android.hyprtile.fuzzyFilter
  * or losing focus closes the box. Bound to MOD+D and MOD+Space (the `launcher` dispatcher)
  * and to the bar's Apps button. The app opens on the active workspace, where hyprtile tiles it.
  */
-class AppLauncher(private val desktop: Desktop) {
-    private val ctx: Context = desktop.context.createDisplayContext(desktop.display)
+class AppLauncher(private val desktop: Desktop, val display: Display = desktop.display) {
+    private val ctx: Context = desktop.context.createDisplayContext(display)
         .createWindowContext(TYPE_SYSTEM_DIALOG, null)
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private val root = object : LinearLayout(ctx) {
@@ -55,11 +56,11 @@ class AppLauncher(private val desktop: Desktop) {
     init {
         root.orientation = LinearLayout.VERTICAL
         root.background = GradientDrawable().apply {
-            cornerRadius = desktop.dp(12f).toFloat()
+            cornerRadius = ctx.dp(12f).toFloat()
             setColor(Color.parseColor("#F21E1E2E"))
-            setStroke(desktop.dp(2f), Bar.ACCENT)
+            setStroke(ctx.dp(2f), Bar.ACCENT)
         }
-        val pad = desktop.dp(10f)
+        val pad = ctx.dp(10f)
         root.setPadding(pad, pad, pad, pad)
         // The shell's touch gestures (D6) leave the launcher's touches alone.
         root.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
@@ -73,7 +74,7 @@ class AppLauncher(private val desktop: Desktop) {
         search.isSingleLine = true
         search.imeOptions = EditorInfo.IME_ACTION_GO
         search.background = GradientDrawable().apply {
-            cornerRadius = desktop.dp(8f).toFloat()
+            cornerRadius = ctx.dp(8f).toFloat()
             setColor(Color.parseColor("#313244"))
         }
         search.setPadding(pad, pad / 2, pad, pad / 2)
@@ -90,7 +91,7 @@ class AppLauncher(private val desktop: Desktop) {
         list.isFocusable = false
         list.setOnItemClickListener { _, _, pos, _ -> selected = pos; launchSelected() }
         root.addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply {
-            topMargin = desktop.dp(8f)
+            topMargin = ctx.dp(8f)
         })
 
         root.setOnTouchListener { _, ev ->
@@ -112,7 +113,7 @@ class AppLauncher(private val desktop: Desktop) {
         search.setText("")
         filter()
         val lp = WindowManager.LayoutParams(
-            desktop.dp(560f), desktop.dp(440f), TYPE_SYSTEM_DIALOG,
+            ctx.dp(560f), ctx.dp(440f), TYPE_SYSTEM_DIALOG,
             FLAG_WATCH_OUTSIDE_TOUCH or FLAG_DIM_BEHIND, PixelFormat.TRANSLUCENT,
         )
         lp.gravity = Gravity.CENTER
@@ -166,7 +167,7 @@ class AppLauncher(private val desktop: Desktop) {
     private fun launchSelected() {
         val app = matches.getOrNull(selected) ?: return
         hide()
-        desktop.apps.launch(app)
+        desktop.launch(app, display.displayId)
     }
 
     private inner class Adapter : BaseAdapter() {
@@ -178,12 +179,12 @@ class AppLauncher(private val desktop: Desktop) {
             val row = (convert as? LinearLayout) ?: LinearLayout(ctx).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                val p = desktop.dp(6f)
+                val p = ctx.dp(6f)
                 setPadding(p, p, p, p)
-                addView(ImageView(ctx), LinearLayout.LayoutParams(desktop.dp(28f), desktop.dp(28f)))
+                addView(ImageView(ctx), LinearLayout.LayoutParams(ctx.dp(28f), ctx.dp(28f)))
                 addView(TextView(ctx).apply {
                     textSize = 15f
-                    setPadding(desktop.dp(12f), 0, 0, 0)
+                    setPadding(ctx.dp(12f), 0, 0, 0)
                 })
             }
             val app = matches[pos]
@@ -194,7 +195,7 @@ class AppLauncher(private val desktop: Desktop) {
             }
             row.background = if (pos == selected) {
                 GradientDrawable().apply {
-                    cornerRadius = desktop.dp(8f).toFloat()
+                    cornerRadius = ctx.dp(8f).toFloat()
                     setColor(Bar.ACCENT)
                 }
             } else {

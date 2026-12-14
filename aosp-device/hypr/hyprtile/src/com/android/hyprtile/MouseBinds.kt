@@ -95,16 +95,6 @@ data class MouseBind(
 }
 
 /**
- * Hyprland's example mouse binds on [mod]: `bindm` left drags (movewindow), right resizes
- * (resizewindow); middle toggles floating of the window under the pointer (Phase D3).
- */
-fun defaultMouseBinds(mod: Set<Mod>): List<MouseBind> = listOf(
-    MouseBind(mod, MouseInput.LEFT, MouseBind.DRAG),
-    MouseBind(mod, MouseInput.RIGHT, MouseBind.RESIZE),
-    MouseBind(mod, MouseInput.MIDDLE, "togglefloating"),
-)
-
-/**
  * The mouse binds in force, matched as Hyprland does: the modifiers must be exactly the bind's.
  * [passMouseWhenBound] is `binds.pass_mouse_when_bound` (the app gets bound events too);
  * [scrollDelayMs] is `binds.scroll_event_delay` (a wheel bind fires at most once per this time,
@@ -149,9 +139,12 @@ class MouseBinds(
         .map { "${modLetters(it.mods)}:${it.input.wheelLetter}" }.sorted().joinToString(",")
 
     companion object {
-        /** The bind list's mouse binds, or the defaults on [defaultMod] when it has none. */
-        fun fromBindList(binds: List<Bind>?, defaultMod: Set<Mod>, pass: Boolean = false, delayMs: Long = 300) =
-            MouseBinds(binds?.mapNotNull { MouseBind.from(it) } ?: defaultMouseBinds(defaultMod), pass, delayMs)
+        /**
+         * The bind list's mouse binds; none before a configuration arrived (the defaults are
+         * binds of hyprlua's shell-defaults.lua, in the list like any other).
+         */
+        fun fromBindList(binds: List<Bind>?, pass: Boolean = false, delayMs: Long = 300) =
+            MouseBinds(binds?.mapNotNull { MouseBind.from(it) } ?: emptyList(), pass, delayMs)
 
         fun modLetters(mods: Set<Mod>): String = buildString {
             if (Mod.SHIFT in mods) append('S')

@@ -268,6 +268,33 @@ current `[properties]` first, stops Waydroid and switches to it again. Waydroid 
 `[properties]` into `waydroid_base.prop` only at `waydroid upgrade`, so editing `waydroid.cfg`
 alone changes nothing until then.
 
+## Apps without a new image
+
+Waydroid mounts `/var/lib/waydroid/overlay` over the image, so an APK there replaces the
+image's copy at the next start. `tools/waydroid/aosp17-overlay-apps.sh` uses that to update
+the shell's apps without packing an image:
+
+```bash
+tools/waydroid/aosp17-overlay-apps.sh install     # HyprLauncher, PcSystemUI, HyprSettings, HyprTop, their RROs
+tools/waydroid/aosp17-overlay-apps.sh list        # what the overlay holds, with the build's dates
+tools/waydroid/aosp17-overlay-apps.sh clear       # move them out: the image's copies count again
+```
+
+- It copies each module's newest APK from its module directory in `out/soong/.intermediates`.
+  The copies under `out/target/product/pc_x86_64/<partition>` are refreshed only by `droid` (or
+  a named module): image steps build from fsgen staging directories (docs/aosp-build.md).
+  Module directories are shared with the tablet's product, so `install` refuses when the last
+  build in `aosp/out` was not `aosp_pc_x86_64`.
+- An APK goes where the image has it: a privileged app outside `priv-app`'s allowlist (HyprTop
+  is in `system_ext/app`) stops system_server from booting.
+- The apps must match the image's framework: the overlay cannot replace `framework.jar` or
+  `services.jar`. PcSystemUI built on 2026-12-05 crashed in `StatusBarIconList` on an older
+  image. To check what a packed image holds, `dump.erofs --path=/system/framework/framework.jar`
+  on it shows the jar's build time; the installed tree under `out/target/product` says nothing
+  about the image.
+- APKs left in the overlay hide every later image: on 2026-12-05 a HyprLauncher and a
+  PcSystemUI from 2026-11-30 were found there. `list` shows them; `clear` after a test.
+
 ## NVIDIA driver from the host
 
 The image carries NVIDIA's user-space driver in `/vendor/lib64/nvidia`: unmodified copies of

@@ -5,7 +5,11 @@
 # ALLOW_BP_UNDER_SYMLINKS, which also walks AOSP's own symlink loops), and a farm of
 # per-file symlinks is no better: Soong installs init_rc and other prebuilt files by
 # copying the symlink itself, so the image would point back into this repo.
-# The copy keeps mtimes, so ninja rebuilds only what changed. tools/aosp17-build.sh runs
+# Files are compared by content and a changed one gets the time of the copy, not the
+# source's mtime: worktrees share out/, so an output built from another worktree can be
+# newer than this worktree's edit, and ninja would keep it (2026-12-05: HyprLauncher built
+# against a stale hyprlua.jar). Unchanged files keep their mtime, so ninja rebuilds only
+# what changed. tools/aosp17-build.sh runs
 # this before every build; never edit the mirror, edit aosp-device/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,11 +47,11 @@ mkdir -p "$DST"
 # EXCLUDE_HALS="wifi camera" leaves those hals/ directories out (another session's
 # work in progress must not break this build's Soong analysis).
 excludes=(); for hal in ${EXCLUDE_HALS:-}; do excludes+=(--exclude "/hals/$hal/"); done
-rsync -a --delete --delete-excluded "${excludes[@]}" "$SRC/aosp-device/" "$DST/"
+rsync -rlpD --checksum --delete --delete-excluded "${excludes[@]}" "$SRC/aosp-device/" "$DST/"
 # Modules that must sit under vendor/ because their dependencies are only visible there
 # (libpcfmq re-exports libfmq_rust for the audio HAL).
 mkdir -p "$ROOT/aosp/vendor/android-pc"
-rsync -a --delete "$SRC/aosp-device-vendor/" "$ROOT/aosp/vendor/android-pc/"
+rsync -rlpD --checksum --delete "$SRC/aosp-device-vendor/" "$ROOT/aosp/vendor/android-pc/"
 # The gts7l kernel (tools/gts7l-kernel.sh writes out/gts7l/ of the main checkout): Image.gz,
 # the gts7l DTB (alone in dtb/, the boot image's dtb section) and modules/ for aosp-device/gts7l
 # (aosp_gts7l.mk, BoardConfig.mk), which use a placeholder without it.

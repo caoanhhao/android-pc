@@ -88,5 +88,14 @@ prebuilt_kernel_modules {
         // gts7xl-mainline) for the camera HAL's torch and flash captures.
         "led-class-flash.ko",
         "leds-qcom-flash.ko",
+        // USB Ethernet on hubs and docks (docs/gts7l-usbc-hub.md): Realtek RTL8152/8153/8156
+        // and ASIX AX88179 (nearly every USB-C dock), and the CDC ECM/NCM class drivers. No
+        // modalias loading here (ueventd has none), so they load at boot and bind on plug.
+        "mii.ko",
+        "usbnet.ko",
+        "r8152.ko",
+        "ax88179_178a.ko",
+        "cdc_ether.ko",
+        "cdc_ncm.ko",
     ],
 }

@@ -232,6 +232,10 @@ ifneq (,$(wildcard device/android-pc/gts7l-kernel/Android.bp))
 PRODUCT_PACKAGES += gts7l_kernel_modules
 endif
 
+# exFAT USB sticks and cards on a USB-C hub (docs/gts7l-usbc-hub.md): vold offers exfat only
+# when both tools exist (system/vold/fs/Exfat.cpp); the kernel side is CONFIG_EXFAT_FS.
+PRODUCT_PACKAGES += mkfs.exfat fsck.exfat
+
 # Board files: fstab (also in the boot ramdisk, for first-stage mount), init, ueventd, the
 # firmware tree of the gts7l_fw partition.
 PRODUCT_COPY_FILES += \

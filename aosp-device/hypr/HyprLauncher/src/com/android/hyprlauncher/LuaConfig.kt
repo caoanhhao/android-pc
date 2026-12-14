@@ -14,6 +14,7 @@ import android.os.FileObserver
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
+import android.os.SystemProperties
 import android.os.UserManager
 import android.provider.Settings
 import android.graphics.Rect
@@ -31,6 +32,7 @@ import com.android.hyprlua.SnapWindow
 import com.android.hyprlua.Snapshot
 import com.android.hyprlua.WireConfig
 import com.android.hyprtile.WorkspaceRule
+import com.android.hyprtile.deviceMainMod
 import java.io.File
 
 /**
@@ -51,7 +53,9 @@ import java.io.File
 class LuaConfig(private val desktop: Desktop) : LuaHost {
     private val thread = HandlerThread("hypr-lua").apply { start() }
     private val lua = Handler(thread.looper)
-    private val runtime = HyprLua(this) { KeyEvent.keyCodeFromString("KEYCODE_$it") != KeyEvent.KEYCODE_UNKNOWN }
+    private val runtime = HyprLua(this, deviceMainMod(isWaydroid())) {
+        KeyEvent.keyCodeFromString("KEYCODE_$it") != KeyEvent.KEYCODE_UNKNOWN
+    }
     private val cache = desktop.context.createDeviceProtectedStorageContext()
         .getSharedPreferences("hypr-lua", Context.MODE_PRIVATE)
     private val dir = File(Environment.getExternalStorageDirectory(), "Documents/hypr")
@@ -60,6 +64,14 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
     /** The configuration in force (main thread reads it). */
     @Volatile
     var current: HyprConfig? = null
+        private set
+
+    /**
+     * What the shell got last: [current]'s, or the cached one sent before init.lua loaded, so
+     * the launcher's own key handling (SUPER + Tab) uses the same binds as the shell.
+     */
+    @Volatile
+    var wire: WireConfig? = null
         private set
     private var observers = emptyList<FileObserver>()
     private var stamps = emptyMap<String, Long>()
@@ -130,6 +142,7 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
                 init.writeText(HyprLua.DEFAULT_INIT)
                 Log.i(TAG, "wrote the default $init")
             }
+            upgradeDefaults()
             init.readText()
         } catch (e: Exception) {
             if (attempt < STORAGE_RETRIES) {
@@ -142,6 +155,23 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
         load()
         watch()
         lua.postDelayed(poll, POLL_MS)
+    }
+
+    /**
+     * Files next to init.lua that are still a default an earlier build wrote, never edited,
+     * become the current default (the old one kept as NAME.bak): an untouched configuration
+     * follows the device's main modifier (`$mainMod`), an edited one is left alone.
+     */
+    private fun upgradeDefaults() {
+        for (path in HyprLua.DEFAULT_FILES.keys) {
+            val f = File(dir, path)
+            if (!f.isFile) continue
+            val text = f.readText()
+            val upgraded = HyprLua.upgradedDefault(path, text) ?: continue
+            File(dir, "$path.bak").writeText(text)
+            f.writeText(upgraded)
+            Log.i(TAG, "replaced the unedited old default $f (kept as $path.bak)")
+        }
     }
 
     /**
@@ -256,7 +286,7 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
                 override fun run() {
                     if (current !== config) return
                     val text = runtime.call(fn) ?: ""
-                    desktop.handler.post { desktop.bar.setModuleText(m.name, text) }
+                    desktop.handler.post { desktop.allBars().forEach { b -> b.setModuleText(m.name, text) } }
                     lua.postDelayed(this, m.intervalMs)
                 }
             }
@@ -352,6 +382,7 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
             .associate { it.path to it.lastModified() + it.length() }
 
     private fun push(wire: WireConfig) {
+        this.wire = wire
         val b = Bundle()
         for ((k, v) in wire.values) b.putString(k, v)
         for ((k, v) in wire.lists) b.putStringArray(k, v.toTypedArray())
@@ -424,6 +455,9 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
 
     companion object {
         const val TAG = "HyprLua"
+
+        /** Waydroid's host side sets this (tools/waydroid/aosp17-switch.sh); real hardware does not. */
+        fun isWaydroid(): Boolean = SystemProperties.getBoolean("ro.boot.android_pc.waydroid", false)
 
         /** What init.lua gives the desktop settings (SettingsInfoProvider answers with it). */
         @Volatile

@@ -7,7 +7,6 @@ import android.hardware.input.InputManager.KeyGestureEventHandler
 import android.hardware.input.KeyGestureEvent
 import android.os.IBinder
 import android.os.SystemClock
-import android.os.SystemProperties
 import android.util.Log
 import android.view.KeyEvent
 import android.view.ViewConfiguration
@@ -17,9 +16,7 @@ import com.android.hyprtile.MouseBind
 import com.android.hyprtile.MouseInput
 import com.android.hyprtile.TouchGesture
 import com.android.hyprtile.androidKeyName
-import com.android.hyprtile.defaultBinds
 import com.android.hyprtile.parseBind
-import com.android.hyprtile.parseMods
 import com.android.wm.shell.common.ShellExecutor
 import com.android.wm.shell.desktopmode.DesktopModeKeyGestureHandler
 import com.android.wm.shell.sysui.ShellInit
@@ -41,11 +38,16 @@ import java.util.Optional
  * [DesktopModeKeyGestureHandler] and routes them to hyprtile; the gestures it does not change
  * (minimize, close, fullscreen, move to next display) go back to Shell's handler.
  *
- * Configuration: HyprLauncher's Lua (D5) sends the whole bind list (`binds`, defaults
- * included, in IHyprShell.setConfig); it is installed again whenever it changes. Without it:
- * `persist.hypr.mod` (the main modifier, default ALT), `persist.hypr.terminal` (package for
- * MOD+Q), `persist.hypr.bind.1` to `.32` (extra binds, each `MODS, key, dispatcher[, arg]`,
- * `$mod` standing for the main modifier; one replaces a default bind on the same keys).
+ * Configuration: HyprLauncher's Lua (D5) sends the whole bind list (`binds`, in
+ * IHyprShell.setConfig); it is installed again whenever it changes. The list is the only source
+ * of keys: the defaults are binds of hyprlua's `shell-defaults.lua` and the shipped init.lua, on
+ * `shell.main_mod` (ALT on Waydroid, SUPER on real hardware). Nothing is installed before the
+ * launcher sends it; it sends the last good configuration, kept in device-protected storage,
+ * as soon as it starts, before the user unlocks (docs/hypr-lua.md, "System shortcuts").
+ *
+ * The binds are private gesture types, which `tools/patches/aosp17-input-hypr-meta-binds.patch`
+ * lets win over AOSP's own META shortcuts and app bookmarks (`SUPER + S`, `SUPER + Q`, ...);
+ * `hl.unbind` in Lua hands such keys back to AOSP.
  */
 class HyprKeybinds(
     shellInit: ShellInit,
@@ -150,6 +152,9 @@ class HyprKeybinds(
             KeyGestureEvent.KEY_GESTURE_TYPE_TOGGLE_MAXIMIZE_FREEFORM_WINDOW -> "fullscreen" to "1"
             KeyGestureEvent.KEY_GESTURE_TYPE_SWITCH_TO_PREVIOUS_DESK -> "workspace" to "e-1"
             KeyGestureEvent.KEY_GESTURE_TYPE_SWITCH_TO_NEXT_DESK -> "workspace" to "e+1"
+            // META CTRL D: Shell's move would put the window on the other display's first desk,
+            // outside the layout; hyprtile moves it to that display's active workspace.
+            KeyGestureEvent.KEY_GESTURE_TYPE_MOVE_TO_NEXT_DISPLAY -> "movewindow" to "mon:+1"
             else -> null
         }
         if (routed != null && controller.enabled) {
@@ -192,30 +197,15 @@ class HyprKeybinds(
         mainExecutor.removeCallbacks(repeat)
     }
 
-    private fun mainMod(): Set<Mod> =
-        runCatching { parseMods(controller.configOverrides.getString("mod") ?: SystemProperties.get(PROP_MOD, DEFAULT_MOD)) }
-            .getOrNull()?.takeIf { it.isNotEmpty() } ?: parseMods(DEFAULT_MOD)
+    /** The main modifier the configuration says (for the log only: binds carry their keys). */
+    private fun mainMod(): String = controller.configOverrides.getString("mod") ?: "none (no configuration yet)"
 
-    private fun readBinds(): List<Bind> {
-        controller.configOverrides.getStringArray("binds")?.let { lines ->
-            return lines.mapNotNull { line ->
-                runCatching { parseBind(line) }.onFailure { Log.w(TAG, "bad bind '$line': ${it.message}") }
-                    .getOrNull()
-            }
-        }
-        val mod = mainMod()
-        val terminal = SystemProperties.get(PROP_TERMINAL).takeIf { it.isNotEmpty() }
-        val extra = (1..MAX_EXTRA_BINDS).map { SystemProperties.get("$PROP_BIND_PREFIX$it").trim() }
-            .filter { it.isNotEmpty() }
-            .mapNotNull { line ->
-                val modText = mod.joinToString(" ")
-                runCatching { parseBind(line.replace("\$mod", modText, ignoreCase = true)) }
-                    .onFailure { Log.w(TAG, "bad bind '$line': ${it.message}") }.getOrNull()
-            }
-        // An extra bind replaces a default one on the same keys.
-        val taken = extra.map { it.mods to it.baseKey }.toSet()
-        return extra + defaultBinds(mod, terminal).filter { (it.mods to it.baseKey) !in taken }
-    }
+    /** The configuration's bind list; none before HyprLauncher sent one. */
+    private fun readBinds(): List<Bind> =
+        controller.configOverrides.getStringArray("binds")?.mapNotNull { line ->
+            runCatching { parseBind(line) }.onFailure { Log.w(TAG, "bad bind '$line': ${it.message}") }
+                .getOrNull()
+        } ?: emptyList()
 
     private fun isRecentsKey(bind: Bind) = bind.baseKey == "TAB" &&
         (bind.mods == setOf(Mod.ALT) || bind.mods == setOf(Mod.ALT, Mod.SHIFT) || bind.mods == setOf(Mod.SUPER))
@@ -238,16 +228,6 @@ class HyprKeybinds(
 
     private companion object {
         const val TAG = "HyprKeybinds"
-        const val PROP_MOD = "persist.hypr.mod"
-        const val PROP_TERMINAL = "persist.hypr.terminal"
-        /** persist.hypr.bind.1 .. .32, one bind each (a property value holds 92 bytes). */
-        const val PROP_BIND_PREFIX = "persist.hypr.bind."
-        const val MAX_EXTRA_BINDS = 32
-        /**
-         * ALT, not SUPER: on Waydroid the host's Hyprland takes SUPER before Android sees it,
-         * and AOSP's own system shortcuts are all on META.
-         */
-        const val DEFAULT_MOD = "ALT"
         /** "HY" << 16: far from AOSP's gesture types (below 100). */
         const val TYPE_BASE = 0x48590000
         const val MAX_BINDS = 256

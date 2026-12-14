@@ -105,7 +105,7 @@ class Overview(private val desktop: Desktop) {
         lp.title = "HyprOverview"
         if (wm.isCrossWindowBlurEnabled) {
             lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-            lp.blurBehindRadius = desktop.dp(32f)
+            lp.blurBehindRadius = ctx.dp(32f)
         }
         lp.setFitInsetsTypes(0)
         wm.addView(grid, lp)
@@ -168,9 +168,9 @@ class Overview(private val desktop: Desktop) {
         for (ws in otherWorkspaces()) {
             val cell = FrameLayout(ctx)
             cell.background = GradientDrawable().apply {
-                cornerRadius = desktop.dp(8f).toFloat()
+                cornerRadius = ctx.dp(8f).toFloat()
                 setColor(Color.parseColor("#1E1E2E"))
-                setStroke(desktop.dp(1f), Color.parseColor("#45475A"))
+                setStroke(ctx.dp(1f), Color.parseColor("#45475A"))
             }
             cell.tag = ws
             // A thumbnail swiped up flies over the other cells.
@@ -187,7 +187,7 @@ class Overview(private val desktop: Desktop) {
             label.setTextColor(Bar.FG)
             label.textSize = 12f
             label.gravity = Gravity.CENTER_VERTICAL
-            label.setPadding(desktop.dp(8f), 0, desktop.dp(8f), 0)
+            label.setPadding(ctx.dp(8f), 0, ctx.dp(8f), 0)
             label.tag = LABEL
             cell.addView(label)
             grid.addView(cell)
@@ -211,7 +211,7 @@ class Overview(private val desktop: Desktop) {
         val v = ImageView(ctx)
         v.tag = w
         v.background = GradientDrawable().apply {
-            cornerRadius = desktop.dp(6f).toFloat()
+            cornerRadius = ctx.dp(6f).toFloat()
             setColor(Color.parseColor("#313244"))
         }
         v.clipToOutline = true
@@ -243,7 +243,7 @@ class Overview(private val desktop: Desktop) {
         head.gravity = Gravity.CENTER_VERTICAL
         val icon = ImageView(ctx)
         icon.setImageDrawable(desktop.apps.iconOf(w.packageName))
-        val size = desktop.dp(20f)
+        val size = ctx.dp(20f)
         head.addView(icon, LinearLayout.LayoutParams(size, size))
         val title = TextView(ctx)
         val app = desktop.apps.label(w.packageName)
@@ -257,9 +257,9 @@ class Overview(private val desktop: Desktop) {
         title.isSingleLine = true
         title.ellipsize = TextUtils.TruncateAt.END
         head.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-            marginStart = desktop.dp(8f)
+            marginStart = ctx.dp(8f)
         })
-        card.addView(head, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, desktop.dp(LABEL_DP)))
+        card.addView(head, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ctx.dp(LABEL_DP)))
         // The card takes the touches: a tap focuses, a swipe up closes.
         val thumb = thumbnail(w)
         thumb.setOnClickListener(null)
@@ -267,7 +267,7 @@ class Overview(private val desktop: Desktop) {
         thumb.isClickable = false
         thumb.isLongClickable = false
         card.addView(thumb, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
-            topMargin = desktop.dp(LABEL_DP)
+            topMargin = ctx.dp(LABEL_DP)
         })
         card.contentDescription = thumb.contentDescription
         card.setOnClickListener { hide(); desktop.dispatch("focuswindow", "${w.taskId}") }
@@ -331,7 +331,7 @@ class Overview(private val desktop: Desktop) {
                     tracker?.computeCurrentVelocity(1000)
                     val vy = tracker?.yVelocity ?: 0f
                     tracker?.recycle()
-                    val far = -v.translationY >= maxOf(v.height / 2f, desktop.dp(CLOSE_DP).toFloat())
+                    val far = -v.translationY >= maxOf(v.height / 2f, ctx.dp(CLOSE_DP).toFloat())
                     val close = e.actionMasked == MotionEvent.ACTION_UP && (far || vy < -fling) && vy <= fling
                     if (close) flyOff(v) else snapBack(v)
                     return true
@@ -343,7 +343,7 @@ class Overview(private val desktop: Desktop) {
         private fun flyOff(v: View) {
             val cell = v.parent as View
             val top = if (cell === grid) v.top else cell.top + v.top
-            v.animate().translationY(-(top + v.height).toFloat() - desktop.dp(24f)).alpha(0f)
+            v.animate().translationY(-(top + v.height).toFloat() - ctx.dp(24f)).alpha(0f)
                 .setDuration(180).withEndAction {
                     v.visibility = View.INVISIBLE
                     if (cell !== grid) cell.translationZ = 0f
@@ -368,8 +368,8 @@ class Overview(private val desktop: Desktop) {
      * `overviewGrid`, unit-tested in hyprtile).
      */
     private fun layoutAll(width: Int, height: Int) {
-        val margin = desktop.dp(16f)
-        val gap = desktop.dp(16f)
+        val margin = ctx.dp(16f)
+        val gap = ctx.dp(16f)
         val area = Box(margin, desktop.bar.reservedTop + margin, width - margin, height - margin)
         val cells = (0 until grid.childCount).map { grid.getChildAt(it) }
         val strip = cells.filter { it.tag is Int }
@@ -377,21 +377,21 @@ class Overview(private val desktop: Desktop) {
         val (stripArea, main) = overviewAreas(area, strip.size, gap)
         val dw = desktop.display.mode.physicalWidth.coerceAtLeast(1)
         val dh = desktop.display.mode.physicalHeight.coerceAtLeast(1)
-        val small = desktop.dp(STRIP_LABEL_DP)
+        val small = ctx.dp(STRIP_LABEL_DP)
         if (stripArea != null) {
             overviewGrid(stripArea, List(strip.size) { dw to dh }, gap, small).zip(strip) { b, cell ->
                 place(cell, b)
                 layoutStripCell(cell as FrameLayout, b.width, b.height, small)
             }
         }
-        overviewGrid(main, cards.map { (it.tag as Win).bounds.let { r -> r.width() to r.height() } }, gap, desktop.dp(LABEL_DP))
+        overviewGrid(main, cards.map { (it.tag as Win).bounds.let { r -> r.width() to r.height() } }, gap, ctx.dp(LABEL_DP))
             .zip(cards) { b, card -> place(card, b) }
         cells.filter { it.tag == LABEL }.forEach { place(it, main) }
     }
 
     /** A workspace of the strip: its name on top, its windows packed in the rest. */
     private fun layoutStripCell(cell: FrameLayout, width: Int, height: Int, label: Int) {
-        val pad = desktop.dp(4f)
+        val pad = ctx.dp(4f)
         val thumbs = (0 until cell.childCount).map { cell.getChildAt(it) }.filter { it.tag is Win }
         val inner = Box(pad, label, width - pad, height - pad)
         overviewGrid(inner, thumbs.map { (it.tag as Win).bounds.let { r -> r.width() to r.height() } }, pad)
@@ -425,8 +425,8 @@ class Overview(private val desktop: Desktop) {
         fun ring(v: View, on: Boolean) {
             v.foreground = if (on) {
                 GradientDrawable().apply {
-                    cornerRadius = desktop.dp(6f).toFloat()
-                    setStroke(desktop.dp(3f), Bar.ACCENT)
+                    cornerRadius = ctx.dp(6f).toFloat()
+                    setStroke(ctx.dp(3f), Bar.ACCENT)
                 }
             } else {
                 null

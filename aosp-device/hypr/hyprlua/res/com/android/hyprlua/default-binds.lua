@@ -1,15 +1,16 @@
 -- binds.lua: keybinds modelled on a host Hyprland configuration, for HyprAndroid.
 --
 -- Put it next to init.lua (/sdcard/Documents/hypr/binds.lua) and add require("binds") at the
--- end of init.lua. The host's SUPER binds are on ALT here (main_mod stays ALT: SUPER belongs
--- to the host's compositor under Waydroid). Host binds with no counterpart in this shell
+-- end of init.lua. The host's SUPER binds are on "$mainMod", shell.main_mod: ALT on Waydroid
+-- (SUPER belongs to the host's compositor there), SUPER on the tablet and the PC, or what
+-- init.lua or Settings > Desktop chooses. Host binds with no counterpart in this shell
 -- (screenshots, bar and panel widgets, lock, zoom, wheel binds) are
 -- left out; see docs/hypr-lua.md for what the dispatchers can do. Keys the host keeps for
 -- itself under Waydroid (ALT + TAB, ALT + F2/F3/F11/F12, CTRL + ALT + P) never reach Android
 -- there: ALT + Tab (the switcher, which also does the host's SUPER + TAB) is for the real PC
 -- and works in Waydroid only with injected keys.
 
-local mainMod = "ALT"
+local mainMod = "$mainMod"
 local resizeAmount = 40 -- px; the host's 25 logical px at Waydroid's density
 
 ------------------------
@@ -44,7 +45,7 @@ end)
 -- the same keys on a window already there move it back to the current workspace. Named ones:
 -- toggle_special("term") and move({ workspace = "special:term" }).
 hl.bind(mainMod .. " + S", hl.dsp.workspace.toggle_special())
-hl.bind(mainMod .. " + CTRL + S", hl.dsp.window.move({ workspace = "special" }))
+hl.bind(mainMod .. " + CTRL + SHIFT + S", hl.dsp.window.move({ workspace = "special" }))
 
 ------------------------
 ---- APPS AND PANELS ---
@@ -91,6 +92,8 @@ for _, d in ipairs(dirs) do
     hl.bind(mainMod .. " + " .. letter, hl.dsp.focus({ direction = dir }))
     hl.bind(mainMod .. " + CTRL + " .. arrow, hl.dsp.window.move({ direction = dir }))
     hl.bind(mainMod .. " + CTRL + " .. letter, hl.dsp.window.move({ direction = dir }))
+    -- To the monitor (display) in that direction, e.g. the tablet's and an external one.
+    hl.bind(mainMod .. " + CTRL + SHIFT + " .. arrow, hl.dsp.window.move({ monitor = dir }))
 end
 
 hl.bind(mainMod .. " + SHIFT + left", hl.dsp.window.resize({ x = -resizeAmount, y = 0 }))
@@ -107,7 +110,7 @@ hl.config({ binds = { workspace_back_and_forth = 1, allow_workspace_cycles = 1 }
 
 -- The host's SUPER + TAB: back to the window focused before (also the shell's default). With
 -- main_mod = ALT the ALT + Tab switcher below owns the key, and a quick tap does just this; the
--- bind runs only with shell.alt_tab = "bind".
+-- bind runs only with shell.alt_tab = "bind". With SUPER it runs when Tab goes down.
 hl.bind(mainMod .. " + Tab", hl.dsp.focus({ last = "" }))
 -- The host's SUPER + GRAVE (the previous workspace) goes on SHIFT + grave: grave keeps the
 -- shell's default overview (also the three-finger swipe up and the pinch).
@@ -168,10 +171,10 @@ hl.bind(mainMod .. " + SHIFT + V", hl.dsp.clipboard_history())
 -- (installed by the user; a notification says so when it is missing). ALT + CTRL + T is
 -- "move down" here, so SHIFT.
 hl.bind(mainMod .. " + SHIFT + T", hl.dsp.translate())
--- Screenshots as the host's custom binds have them: SHIFT + S an area, CTRL + SHIFT + S the
--- whole screen.
+-- Screenshots: CTRL + S the whole screen (AOSP's META + S, which the special workspace above
+-- takes), SHIFT + S an area as the host's custom binds have it.
+hl.bind(mainMod .. " + CTRL + S", hl.dsp.screenshot({ mode = "full" }))
 hl.bind(mainMod .. " + SHIFT + S", hl.dsp.screenshot({ mode = "area" }))
-hl.bind(mainMod .. " + CTRL + SHIFT + S", hl.dsp.screenshot({ mode = "full" }))
 -- The host's SUPER + SHIFT + Escape (hyprlock) and SUPER + Escape (its user panel).
 hl.bind(mainMod .. " + SHIFT + Escape", hl.dsp.lock())
 hl.bind(mainMod .. " + Escape", hl.dsp.user_switcher())
