@@ -75,6 +75,49 @@ test` (data kept): `exfat` in `/proc/filesystems`, `CONFIG_USB_UAS=y`, `mii usbn
 ax88179_178a cdc_ether cdc_ncm` loaded, `/system/bin/{mkfs,fsck}.exfat` present. The hub's
 devices on this build are still to be checked.
 
+## The hypr desktop on an external display: sizes and density
+
+HyprLauncher puts a bar and an app launcher on every extended display (`Desktop.syncDisplays`,
+`Bar(desktop, display)`, `AppLauncher(desktop, display)`), each in a window context of that
+display. Their sizes used to come from `Desktop.dp()`, the application context's metrics,
+i.e. the tablet panel's density 320, while their text sizes (sp) followed the window
+context, i.e. the monitor's density. On the LG at density 122 (screenshot of build
+`eng.caoanh.20261214.1558`) the bar was 60 px high with its icons and padding 2.6 times too
+large and its text about 10 px, and the launcher box 1120x880 px.
+
+Now every window converts dp with its own context (`fun Context.dp` in Desktop.kt, `ctx.dp(...)`
+in Bar, AppLauncher, Overview, AltTabSwitcher, Notifier), so a bar on the monitor is the
+tablet's bar in the monitor's density; the tablet's own windows do not change (their context
+has density 320 as before). An external bar and launcher remember the density they were made
+in (`Bar.densityDpi`) and are made anew when the display's density changes (Settings'
+display size, `wm density <d> -d <id>`).
+
+### Which density for the monitor
+
+Android computes an external display's base density from the EDID size
+(`DisplayDensityConfiguration.calculateBaseDensity`: a 48 dp touch target = 10.4 mm): the
+LG's 81.8 ppi gives 112. Settings' display size stores a ratio over it
+(`forcedDensityRatio` in `/data/system/display_settings.xml`); the tablet had 1.1, i.e. 122.
+
+| Density | dp on the LG | 1 dp | 13 sp text |
+|---|---|---|---|
+| 112 (Android's base) | 3657x1543 | 0.22 mm | 9 px |
+| 122 (ratio 1.1, was set) | 3357x1416 | 0.24 mm | 10 px |
+| **160 (ratio 1.43, new default)** | 2560x1080 | 0.31 mm | 13 px |
+
+The base density is made for touch at arm's length. A desk monitor is used with a mouse at
+60-70 cm, where 112-122 gives text smaller than Windows or macOS at 100 % on the same screen
+(12-13 px). A monitor of 80-110 ppi is designed for 1 px per point, and the tablet's dp
+(0.185 mm at about 40 cm) seen from 65 cm matches about 0.30 mm. So the tablet variant's
+`display_settings_tablet.xml` gives `port:1` (the USB-C DisplayPort monitor)
+`forcedDensityRatio="1.43"`: 1 dp = 0.31 mm on any monitor, 160 on the LG (1 dp = 1 px), about
+318 on a 27" 4K (163 ppi), which is Windows' 200 %. A user's own choice in Settings (an
+override in `/data/system/display_settings.xml`) still wins; `adb shell wm density reset -d
+<id>` drops it and falls back to the default.
+
+To check: `adb shell dumpsys SurfaceFlinger --display-id` (the monitor is SF display 1 here),
+`adb exec-out screencap -p -d 1 > ext.png`, and `adb shell wm density -d 2`.
+
 ## Adb while a hub is in
 
 The tablet has one USB-C port and one dwc3 controller: with a hub in it is the USB host, so
