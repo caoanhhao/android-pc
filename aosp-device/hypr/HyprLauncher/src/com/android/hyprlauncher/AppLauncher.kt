@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -34,8 +35,8 @@ import com.android.hyprtile.fuzzyFilter
  * or losing focus closes the box. Bound to MOD+D and MOD+Space (the `launcher` dispatcher)
  * and to the bar's Apps button. The app opens on the active workspace, where hyprtile tiles it.
  */
-class AppLauncher(private val desktop: Desktop) {
-    private val ctx: Context = desktop.context.createDisplayContext(desktop.display)
+class AppLauncher(private val desktop: Desktop, val display: Display = desktop.display) {
+    private val ctx: Context = desktop.context.createDisplayContext(display)
         .createWindowContext(TYPE_SYSTEM_DIALOG, null)
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private val root = object : LinearLayout(ctx) {
@@ -166,7 +167,7 @@ class AppLauncher(private val desktop: Desktop) {
     private fun launchSelected() {
         val app = matches.getOrNull(selected) ?: return
         hide()
-        desktop.apps.launch(app)
+        desktop.apps.launch(app, display.displayId)
     }
 
     private inner class Adapter : BaseAdapter() {

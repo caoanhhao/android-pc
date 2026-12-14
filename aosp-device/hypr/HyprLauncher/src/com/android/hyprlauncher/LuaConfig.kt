@@ -256,7 +256,7 @@ class LuaConfig(private val desktop: Desktop) : LuaHost {
                 override fun run() {
                     if (current !== config) return
                     val text = runtime.call(fn) ?: ""
-                    desktop.handler.post { desktop.bar.setModuleText(m.name, text) }
+                    desktop.handler.post { desktop.allBars().forEach { b -> b.setModuleText(m.name, text) } }
                     lua.postDelayed(this, m.intervalMs)
                 }
             }

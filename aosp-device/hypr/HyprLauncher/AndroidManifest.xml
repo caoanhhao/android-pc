@@ -49,6 +49,25 @@
             </intent-filter>
         </activity>
 
+        <!-- The home of extended external displays (SECONDARY_HOME): WindowManager takes the
+             default home package's SECONDARY_HOME activity before config_secondaryHomePackage.
+             It must not be singleTask to start on more than one display. -->
+        <activity
+            android:name=".SecondaryHomeActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:stateNotNeeded="true"
+            android:excludeFromRecents="true"
+            android:resizeableActivity="true"
+            android:configChanges="keyboard|keyboardHidden|mcc|mnc|navigation|orientation|screenSize|screenLayout|smallestScreenSize|density|uiMode"
+            android:theme="@style/HomeTheme">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.SECONDARY_HOME"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
+        </activity>
+
         <!-- Bound by SystemUI's LauncherProxyService (ILauncherProxy), as Quickstep's
              TouchInteractionService is. Direct boot aware like Quickstep's: SystemUI decides
              once, at its start, whether the service resolves, and with a lock credential that

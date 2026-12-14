@@ -14,6 +14,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Binder
 import android.text.TextUtils
 import android.util.Log
+import android.view.Display
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.MotionEvent
@@ -62,8 +63,9 @@ import com.android.hyprtile.BarVisibility
  * a revealed bar floats over the windows without moving them. It slides in and out with the
  * `layersIn`/`layersOut` animations (style `fade` fades instead).
  */
-class Bar(private val desktop: Desktop) {
-    private val ctx: Context = desktop.context.createDisplayContext(desktop.display)
+class Bar(private val desktop: Desktop, val display: Display = desktop.display) {
+    val displayId: Int = display.displayId
+    private val ctx: Context = desktop.context.createDisplayContext(display)
         .createWindowContext(TYPE_STATUS_BAR_ADDITIONAL, null)
     private val wm = ctx.getSystemService(WindowManager::class.java)
     private val insetsOwner = Binder()
@@ -79,7 +81,8 @@ class Bar(private val desktop: Desktop) {
     var anims = AnimationConfig()
     var animationsEnabled = true
     private var names: Map<Int, String> = emptyMap()
-    private var state = ShellState.EMPTY
+    var state = ShellState.EMPTY
+        private set
 
     private val root = LinearLayout(ctx)
     private val workspaces = LinearLayout(ctx)
@@ -143,7 +146,7 @@ class Bar(private val desktop: Desktop) {
             if (ev.action == MotionEvent.ACTION_SCROLL &&
                 ev.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) {
                 val v = ev.getAxisValue(MotionEvent.AXIS_VSCROLL)
-                if (v != 0f) desktop.dispatch("workspace", if (v < 0) "e+1" else "e-1")
+                if (v != 0f) act("workspace", if (v < 0) "e+1" else "e-1")
                 true
             } else {
                 false
@@ -269,7 +272,7 @@ class Bar(private val desktop: Desktop) {
         val top = reservedTop
         if (top == reportedTop) return
         reportedTop = top
-        desktop.barReserved()
+        desktop.barReserved(this)
     }
 
     /** Slides (or fades) the content in or out with the layersIn/layersOut animation. */
@@ -352,7 +355,7 @@ class Bar(private val desktop: Desktop) {
     }
 
     private fun module(name: String): View? = when (name) {
-        "apps" -> button("▦  Apps") { desktop.launcher.toggle() }
+        "apps" -> button("▦  Apps") { desktop.launcherOn(displayId).toggle() }
         "workspaces" -> workspaces.also { it.layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT) }
         "title" -> title.also { it.layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT) }
         "windows" -> running.also { it.layoutParams = LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT) }
@@ -394,6 +397,22 @@ class Bar(private val desktop: Desktop) {
         wm.addView(frame, params())
     }
 
+    /** Takes the bar off its display (the display went away or stopped showing decorations). */
+    fun remove() {
+        animator?.cancel()
+        desktop.handler.removeCallbacks(hideTimer)
+        if (shown) runCatching { wm.removeViewImmediate(frame) }
+        shown = false
+    }
+
+    /**
+     * Runs a dispatcher for this bar's display: as is on the default display, through
+     * `ondisplay` on another one (the click does not move the focus there).
+     */
+    private fun act(name: String, arg: String) =
+        if (displayId == Display.DEFAULT_DISPLAY) desktop.dispatch(name, arg)
+        else desktop.dispatch("ondisplay", "$displayId $name $arg")
+
     private fun params(): WindowManager.LayoutParams {
         val full = onScreen || slidingOut
         val touchable = full || vis.edgeStrip
@@ -427,7 +446,7 @@ class Bar(private val desktop: Desktop) {
         // Only the active and the occupied workspaces, as waybar's hyprland/workspaces (E2).
         for (n in s.shown()) {
             val occupied = s.windows.any { it.workspace == n }
-            val b = button(names[n] ?: "$n") { desktop.dispatch("workspace", "$n") }
+            val b = button(names[n] ?: "$n") { act("workspace", "$n") }
             b.minWidth = desktop.dp(26f)
             b.gravity = Gravity.CENTER
             when {
@@ -445,7 +464,7 @@ class Bar(private val desktop: Desktop) {
         // Special workspaces with windows or shown (E5, waybar's show-special): click toggles.
         for ((_, name) in s.occupiedSpecials()) {
             val b = button(if (name == "special") "S" else "S:$name") {
-                desktop.dispatch("togglespecialworkspace", name)
+                act("togglespecialworkspace", name)
             }
             b.minWidth = desktop.dp(26f)
             b.gravity = Gravity.CENTER
@@ -478,7 +497,7 @@ class Bar(private val desktop: Desktop) {
             if (w.taskId == s.focusedTask) icon.background = pill(FOCUS_BG)
             icon.tooltipText = "${w.title.ifEmpty { desktop.apps.label(w.packageName) }} " +
                 "(workspace ${s.label(w.workspace, names)})"
-            icon.setOnClickListener { desktop.dispatch("focuswindow", "${w.taskId}") }
+            icon.setOnClickListener { act("focuswindow", "${w.taskId}") }
             val size = desktop.dp(24f)
             running.addView(icon, LinearLayout.LayoutParams(size, size).apply {
                 marginStart = desktop.dp(2f)

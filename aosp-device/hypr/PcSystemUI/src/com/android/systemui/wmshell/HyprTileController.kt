@@ -1017,6 +1017,17 @@ class HyprTileController(
      */
     fun dispatch(name: String, arg: String = ""): Boolean {
         Log.d(TAG, "dispatch $name $arg")
+        // `ondisplay <id> <dispatcher> [args]`: the dispatcher with display <id> as the focused
+        // one, for the launcher's bar on an external display (a click there does not move the
+        // focus: the bar is not focusable).
+        if (name == "ondisplay") {
+            val parts = arg.trim().split(Regex("\\s+"), limit = 3)
+            val id = parts.getOrNull(0)?.toIntOrNull() ?: return false
+            val inner = parts.getOrNull(1) ?: return false
+            val saved = displayOverride
+            displayOverride = id
+            return try { dispatch(inner, parts.getOrNull(2) ?: "") } finally { displayOverride = saved }
+        }
         if (dispatchSpecial(name, arg)) return true
         // `previous`, `previous_per_monitor` and binds.workspace_back_and_forth (E3).
         if (name == "workspace" || name == "movetoworkspace" || name == "movetoworkspacesilent") {
@@ -1173,9 +1184,24 @@ class HyprTileController(
         focusWhenShown.clear()
     }
 
-    private fun focusedDisplayId(): Int =
-        focusTransitionObserver.globallyFocusedDisplayId.takeIf { it != INVALID_DISPLAY }
-            ?: DEFAULT_DISPLAY
+    private fun focusedDisplayId(): Int = displayOverride
+        ?: focusTransitionObserver.globallyFocusedDisplayId.takeIf { it != INVALID_DISPLAY }
+        ?: DEFAULT_DISPLAY
+
+    /** The display an `ondisplay` dispatcher runs on, while it runs. */
+    private var displayOverride: Int? = null
+
+    /**
+     * The displays other than the default one the launcher has a bar on (it reserves a strip on
+     * each) or that have desks: their state goes to the launcher too (multi-display bars).
+     */
+    fun otherDisplays(): Set<Int> {
+        val desks = if (userRepositories.isPresent) repository.getAllDeskIds()
+            .mapNotNull { runCatching { repository.getDisplayForDesk(it) }.getOrNull() } else emptyList()
+        return (barReserved.keys + desks).filter {
+            it != DEFAULT_DISPLAY && displayController.getDisplayLayout(it) != null
+        }.toSet()
+    }
 
     /** The focused task when it is a desktop task of the active desk. */
     private fun focusedTask(): RunningTaskInfo? = dispatchTarget ?: taskOrganizer.getRunningTasks().find {

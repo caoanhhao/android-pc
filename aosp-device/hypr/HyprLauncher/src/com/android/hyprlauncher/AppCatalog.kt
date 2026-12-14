@@ -74,12 +74,12 @@ class AppCatalog(private val context: Context) {
     }
 
     /** Starts [app] on the default display; desktop mode opens it on the active workspace. */
-    fun launch(app: App) {
+    fun launch(app: App, displayId: Int = Display.DEFAULT_DISPLAY) {
         val intent = Intent(Intent.ACTION_MAIN)
             .addCategory(Intent.CATEGORY_LAUNCHER)
             .setComponent(app.component)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        val options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY)
+        val options = ActivityOptions.makeBasic().setLaunchDisplayId(displayId)
         try {
             context.startActivity(intent, options.toBundle())
         } catch (e: Exception) {
